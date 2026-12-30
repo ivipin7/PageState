@@ -1,0 +1,50 @@
+// Turns a normal answer into an empty, long or missing one. Plain functions, no browser code.
+import { isReadable } from './fields.ts';
+
+export const STATES = ['original', 'empty', 'slow', 'error', 'long', 'missing'] as const;
+export type State = (typeof STATES)[number];
+export type Json = null | boolean | number | string | Json[] | { [name: string]: Json };
+export interface Changed { json: Json; fields: string[] }
+
+const COUNT = /^(total|count|size|length|hits|nbHits|results)$|(Total|Count|_total|_count)$|^(total|num)[A-Z_]/;
+export const LONG_WORD = 'Donaudampfschifffahrtsgesellschaftskapit';
+
+const isObject = (v: Json): v is { [name: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
+const join = (path: string, name: string) => (path ? `${path}.${name}` : name);
+
+function empty(value: Json, path: string, fields: Set<string>, nextToList: boolean): Json {
+  if (Array.isArray(value)) {
+    if (value.length) fields.add(path || '[]');
+    return [];
+  }
+  if (!isObject(value)) return value;
+  const hasList = Object.values(value).some(Array.isArray);
+  return Object.fromEntries(Object.entries(value).map(([name, v]) => {
+    if (typeof v === 'number' && v !== 0 && (hasList || nextToList) && COUNT.test(name)) return [name, 0];
+    // Totals often sit one level down, as in { data: [...], meta: { total: 3 } }.
+    return [name, empty(v, join(path, name), fields, hasList)];
+  }));
+}
+
+function changeText(value: Json, path: string, name: string, fields: Set<string>, skip: Set<string>, splitLists: boolean, change: (text: string) => Json): Json {
+  if (Array.isArray(value)) {
+    const inner = `${path}[]`;
+    const split = splitLists && value.length > 1;
+    // In Missing data, the 1st, 3rd, 5th item stay as they are. Only the outermost list is split.
+    return value.map((v, i) => (split && i % 2 === 0 ? v : changeText(v, inner, name, fields, skip, false, change)));
+  }
+  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([n, v]) => [n, changeText(v, join(path, n), n, fields, skip, splitLists, change)]));
+  if (!isReadable(name, value) || skip.has(path)) return value;
+  fields.add(path);
+  return change(value);
+}
+
+/** Changes one answer. `fields` lists what was changed, so an empty list means "nothing to change here". */
+export function changeAnswer(state: 'empty' | 'long' | 'missing', json: Json, skip: Iterable<string> = []): Changed {
+  const fields = new Set<string>();
+  const skipped = new Set(skip);
+  const result = state === 'empty' ? empty(json, '', fields, false)
+    : state === 'long' ? changeText(json, '', '', fields, skipped, false, (text) => `${text} ${text} ${text} ${LONG_WORD}`)
+    : changeText(json, '', '', fields, skipped, true, () => null);
+  return { json: result, fields: [...fields] };
+}

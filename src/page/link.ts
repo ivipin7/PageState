@@ -1,0 +1,29 @@
+// The messages between a view and the board, and how a view is named.
+import type { Recorded } from '../core/match.ts';
+import type { State } from '../core/states.ts';
+
+export const TAG = 'pagestates';
+
+/** A frame is named pagestates:<state>:<board code>, plus :private once Original no longer uses the real storage. */
+export interface ViewName { state: State | 'prepare'; code: string; isPrivate: boolean }
+export const writeName = (v: ViewName) => [TAG, v.state, v.code, ...(v.isPrivate ? ['private'] : [])].join(':');
+export function readName(name: string): ViewName | null {
+  const [tag, state, code, flag] = name.split(':');
+  return tag === TAG && state && code ? { state: state as ViewName['state'], code, isPrivate: flag === 'private' } : null;
+}
+
+export type FromView =
+  | { type: 'ready'; state: State }
+  | { type: 'recorded'; answer: Recorded }
+  | { type: 'quiet' }
+  | { type: 'worker' } // the app uses a service worker or a shared worker
+  | { type: 'held'; notCopied: string[] } // Original holds new writes and has private storage
+  | { type: 'blocked'; what: string; why: string }
+  | { type: 'changed'; request: string; fields: string[] };
+
+export type FromBoard =
+  | { type: 'recording'; answers: Recorded[]; choices: Record<string, boolean>; skip: string[] }
+  | { type: 'more'; answer: Recorded }
+  | { type: 'hold' }
+  | { type: 'clickable' }
+  | { type: 'release' };

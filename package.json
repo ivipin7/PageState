@@ -1,0 +1,27 @@
+{
+  "name": "page-states",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A browser extension that shows six live states of your page side by side.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "types": "tsc --noEmit",
+    "test": "vitest run --project unit",
+    "test:browser": "node build.mjs && vitest run --project browser"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "^5.109.0",
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.12",
+    "axios": "^1.23.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

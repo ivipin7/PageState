@@ -1,0 +1,49 @@
+import { expect, test } from 'vitest';
+import { changeAnswer, LONG_WORD } from '../../src/core/states.ts';
+import { isReadable } from '../../src/core/fields.ts';
+
+const orders = { data: [
+  { id: 'a1', title: 'Blue mug', status: 'paid', url: '/orders/1', created: '2026-12-30', code: 'ORD-1042', seller: { city: 'Erode' } },
+  { id: 'a2', title: 'Desk lamp', status: 'paid', url: '/orders/2', created: '2026-12-29', code: 'ORD-1043', seller: { city: 'Salem' } },
+], total: 2, page: 1 };
+
+test('empty: lists and their totals', () => {
+  expect(changeAnswer('empty', orders)).toEqual({ json: { data: [], total: 0, page: 1 }, fields: ['data'] });
+  expect(changeAnswer('empty', [1, 2])).toEqual({ json: [], fields: ['[]'] });
+  expect(changeAnswer('empty', { data: [1], meta: { totalCount: 9, page: 2 } }).json).toEqual({ data: [], meta: { totalCount: 0, page: 2 } });
+});
+test('empty: says when there is nothing to change', () => {
+  expect(changeAnswer('empty', { name: 'Ann', total: 3 })).toEqual({ json: { name: 'Ann', total: 3 }, fields: [] });
+  expect(changeAnswer('empty', { data: [] }).fields).toEqual([]);
+});
+test('missing: every second row, and nothing but readable text', () => {
+  const { json, fields } = changeAnswer('missing', orders) as any;
+  expect(json.data[0]).toEqual(orders.data[0]);
+  expect(json.data[1]).toEqual({ ...orders.data[1], title: null, seller: { city: null } });
+  expect(fields).toEqual(['data[].title', 'data[].seller.city']);
+});
+test('missing: one row, or no list, loses all its text', () => {
+  expect(changeAnswer('missing', [{ title: 'Blue mug' }]).json).toEqual([{ title: null }]);
+  expect(changeAnswer('missing', { name: 'Ann', tags2: ['Red', 'Blue'] }).json).toEqual({ name: null, tags2: ['Red', null] });
+  expect(changeAnswer('missing', [{ items: [{ name: 'A mug' }, { name: 'A lamp' }] }]).json).toEqual([{ items: [{ name: null }, { name: null }] }]);
+});
+test('missing: a field that is switched off stays', () => {
+  expect(changeAnswer('missing', { title: 'Mug', city: 'Erode' }, ['title'])).toEqual({ json: { title: 'Mug', city: null }, fields: ['city'] });
+});
+test('long: three times and one long word, in every row', () => {
+  const { json } = changeAnswer('long', orders) as any;
+  expect(json.data[0].title).toBe(`Blue mug Blue mug Blue mug ${LONG_WORD}`);
+  expect(json.data[1].seller.city).toContain('Salem Salem Salem');
+  expect(LONG_WORD).toHaveLength(40);
+});
+test('the recorded answer itself is never changed', () => {
+  const before = JSON.stringify(orders);
+  for (const s of ['empty', 'long', 'missing'] as const) changeAnswer(s, orders);
+  expect(JSON.stringify(orders)).toBe(before);
+});
+test.each([
+  ['title', 'Blue mug', true], ['city', 'Erode', true], ['description', 'Order 66 shipped', true], ['name', 'சென்னை', true],
+  ['id', 'abc', false], ['userId', 'abc', false], ['user_id', 'abc', false], ['__typename', 'Order', false], ['status', 'paid', false],
+  ['link', 'https://a.b/c', false], ['photo', '/img/a.png', false], ['mail', 'mailto:a@b.c', false], ['when', '2026-12-30T10:00:00Z', false], ['when', '30/12/2026', false],
+  ['paint', '#ff00aa', false], ['ref', 'ORD-1042', false], ['currency', 'INR', false], ['step', 'IN_PROGRESS', false], ['slot', 'morning', false], ['step', 'in_progress', false], ['shift', 'half-day', false], ['mode', 'darkBlue', false], ['slot', 'every morning', true], ['city', 'chennai', false], ['count', 3, false], ['note', '', false], ['note', '---', false],
+])('readable: %s = %s is %s', (name, value, expected) => expect(isReadable(name, value)).toBe(expected));
