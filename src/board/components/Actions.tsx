@@ -1,0 +1,17 @@
+// What you can do with one state. The same buttons are under a small view and above a full-size one.
+import type { State } from '../../core/states.ts';
+import { findFields } from '../found.ts';
+import type { Session } from '../session.ts';
+import { noteFor } from '../text.ts';
+import { FieldChoices } from './Choices.tsx';
+
+export function Actions({ session, state }: { session: Session; state: State }) {
+  const view = session.views.get(state), fix = noteFor(session, state)?.fix;
+  if (fix === 'bring-back') return <button type="button" onClick={() => session.bringBack(state)}>Load it anyway</button>;
+  if (fix === 'reload') return <button type="button" onClick={() => session.reload(state)}>Reload view</button>;
+  if (state === 'slow' && view?.ready) return view.released
+    ? <button type="button" onClick={() => session.reload('slow')}>Make it slow again</button>
+    : <button type="button" id="finish" onClick={() => session.letItFinish()}>Let it finish</button>;
+  if (state === 'missing' && view?.ready && (session.open === null || session.open === state)) return <FieldChoices fields={findFields(session.answers, session.choices)} choose={(f, v) => session.chooseField(f, v)} />;
+  return null;
+}

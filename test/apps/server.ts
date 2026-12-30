@@ -68,6 +68,14 @@ const PAGES: Record<string, string> = {
   '/sharedworker': page(LIST_BODY, `${LIST}${SAVES}
     window.shared = new SharedWorker('/shared.js');
     fetch('/api/orders').then(async (r) => (r.ok ? show((await r.json()).data) : (say.textContent = 'Could not load your orders'))).finally(() => (document.title = 'ready'));`),
+  // Small pages for what the board has to say about itself.
+  '/static': page('<h1>About us</h1><p>Nothing here comes from a request.</p>', "document.title = 'ready';"),
+  '/shop': page('<h1></h1><p></p>', "fetch('/api/shop').then((r) => r.json()).then((s) => { document.querySelector('h1').textContent = s.title; }).finally(() => (document.title = 'ready'));"),
+  '/loop': page(LIST_BODY, `${LIST}
+    fetch('/api/orders').then((r) => r.json()).then(({ data }) => { while (data.some((o) => o.title === null)); show(data); }).catch(() => {}).finally(() => (document.title = 'ready'));`),
+  '/links': page(`${LIST_BODY}<a id="tab" href="/static" target="_blank">New tab</a> <a id="away" href="http://example.test/">Another site</a> <button id="save">Save</button><dialog><input></dialog>`, `${LIST}
+    document.querySelector('#save').onclick = () => fetch('/save/click', { method: 'POST' });
+    fetch('/api/orders').then((r) => r.json()).then(({ data }) => show(data)).finally(() => (document.title = 'ready'));`),
   '/storage': page('<h1>Settings</h1>', `
     const open = () => new Promise((ok, no) => { const r = indexedDB.open('app', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = no; });
     const db = await open(); const act = (mode, f) => new Promise((ok, no) => { const t = db.transaction('kv', mode); const q = f(t.objectStore('kv')); t.oncomplete = () => ok(q.result); t.onerror = no; });
@@ -103,6 +111,7 @@ export async function startServer(apps: Record<string, string> = {}): Promise<Te
     if (/log-?out/i.test(path) || q.method !== 'GET') { writes.push(`${q.method} ${q.url}`); return json({ ok: true }); }
     if (path.startsWith('/api/')) reads.push(q.url!);
     if (path === '/api/orders') return json({ data: ORDERS, total: ORDERS.length });
+    if (path === '/api/shop') return json({ title: 'Tea shop', city: 'Erode' });
     if (path === '/api/unhurried') { setTimeout(() => json({ data: ORDERS }), 400); return; }
     if (path === '/api/more') return json({ data: ORDERS.slice(0, 2), total: 2 });
     if (path.startsWith('/_next/static/')) return json([{ regexp: '^/orders$', name: 'Every order page' }]);

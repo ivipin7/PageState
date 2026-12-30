@@ -15,7 +15,24 @@ chrome.tabs.onUpdated.addListener(async (tabId, change) => {
   if (!pages.some((p) => p.documentUrl?.startsWith(chrome.runtime.getURL('board.html')))) await cleanUp(tabId);
 });
 
-async function cleanUp(tabId: number) {
+// After a freeze, the old board has to be gone completely before a new one can load anything.
+chrome.runtime.onMessage.addListener((m, sender) => {
+  if (typeof m?.reopen !== 'string' || !sender.tab?.id || !sender.url?.startsWith(chrome.runtime.getURL('board.html'))) return;
+  void reopen(sender.tab, m.reopen);
+});
+async function reopen({ id, index }: chrome.tabs.Tab, query: string) {
+  await chrome.tabs.remove(id!);
+  await cleanUp(id!);
+  await chrome.tabs.create({ url: `board.html?${query}`, index });
+}
+
+const cleaning = new Map<number, Promise<void>>();
+function cleanUp(tabId: number): Promise<void> {
+  const now = cleaning.get(tabId) ?? clean(tabId).finally(() => cleaning.delete(tabId));
+  cleaning.set(tabId, now);
+  return now;
+}
+async function clean(tabId: number) {
   if (!(await boardTabs()).includes(tabId)) return;
   await turnOffAll(tabId);
   if ((await boardTabs()).length) return;

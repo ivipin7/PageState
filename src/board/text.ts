@@ -1,0 +1,62 @@
+// Every word the board says about a state, and what it can say about a view.
+import type { State } from '../core/states.ts';
+import type { Session, View } from './session.ts';
+
+export const NAMES: Record<State, string> = { original: 'Original', empty: 'Empty', slow: 'Slow', error: 'Server error', long: 'Long text', missing: 'Missing data' };
+export const MEANS: Record<State, string> = {
+  original: 'Your page as it is now',
+  empty: 'Every list is empty',
+  slow: 'The data has not arrived',
+  error: 'Every data request fails',
+  long: 'Every text is much longer',
+  missing: 'Every second row lost its text',
+};
+const NOTHING: Partial<Record<State, string>> = {
+  empty: 'This page has no lists, so Empty changes nothing here.',
+  long: 'This page has no text from requests, so Long text changes nothing here.',
+  missing: 'This page has no text from requests, so Missing data changes nothing here.',
+};
+
+export const NO_REQUESTS = "This page got its data before it reached the browser, or it has none. PageStates can't change that data yet.";
+export const ALL_OFF = 'Every request is switched off, so the other views change nothing.';
+export const WORKER = 'This app uses a background worker. While this board is open, saving may also be blocked in your other localhost tabs that use one.';
+export const INTRO = 'These are live copies of your page. Click one to use it.';
+export const NOT_YET = 'One moment. Saving is not blocked yet.';
+
+/** True when a view that should differ from Original had nothing to change. */
+export function changedNothing(view: View): boolean {
+  return view.quiet && view.state in NOTHING && ![...view.changed.values()].some((fields) => fields.length);
+}
+
+export type Fix = 'reload' | 'bring-back';
+export interface Note { text: string; detail?: string; fix?: Fix }
+
+/** The one thing worth saying about a view now, or null. */
+export function noteFor(session: Session, state: State): Note | null {
+  const view = session.views.get(state);
+  if (session.without.includes(state)) return { text: 'Left out, because it froze the board.', fix: 'bring-back' };
+  if (!view) return null;
+  if (view.gone) return { text: view.ready ? 'This view left your app.' : 'Could not simulate this state.', fix: 'reload' };
+  if (state === 'original' && session.open === state && !session.isProtected) return { text: NOT_YET };
+  const last = view.blocked.at(-1);
+  if (last?.what === 'New tab') return { text: 'Not opened. A new tab would be your real app.' };
+  if (changedNothing(view)) return { text: NOTHING[state]! };
+  const inOriginal = new Set(session.views.get('original')?.blocked.map((b) => b.what));
+  const asked = state === 'original' ? [] : view.blocked.filter((b) => b.early && b.why === 'It may change data' && !inOriginal.has(b.what));
+  if (asked.length) return { text: 'This view asked for something new, so part of it may look wrong.', detail: list(asked.map((b) => b.what)) };
+  if (last) return { text: `Not sent: ${last.what}`, detail: last.why };
+  return null;
+}
+export const list = (all: string[]) => [...new Set(all)].join(', ');
+
+export function progress(session: Session): string {
+  const ready = [...session.views.values()].filter((v) => v.quiet && v.state !== 'original').length;
+  switch (session.phase) {
+    case 'starting': return 'Starting…';
+    case 'loading': return 'Loading your page…';
+    case 'protecting': return 'Blocking saves…';
+    case 'simulating': return `Loading the other views: ${ready} of ${5 - session.without.length}`;
+    case 'done': return 'Ready';
+    case 'stopped': return '';
+  }
+}

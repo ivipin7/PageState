@@ -7,62 +7,143 @@ import { areOn, turnOff, turnOffAll, turnOn } from '../rules.ts';
 import { addScripts } from '../scripts.ts';
 import { readMessage } from './messages.ts';
 
-export interface View { state: State; frame: HTMLIFrameElement; ready: boolean; quiet: boolean; blocked: { what: string; why: string }[]; changed: Map<string, string[]> }
+export interface View {
+  state: State;
+  frame: HTMLIFrameElement;
+  /** The page script answered, with the right state. Until then the page is not shown. */
+  ready: boolean;
+  quiet: boolean;
+  /** The page went somewhere the page script cannot follow, or never loaded. */
+  gone: boolean;
+  /** The slow view received its data. */
+  released: boolean;
+  blocked: { what: string; why: string; early: boolean }[];
+  changed: Map<string, string[]>;
+}
 export type Phase = 'starting' | 'loading' | 'protecting' | 'simulating' | 'done' | 'stopped';
+export interface Choices { requests: Record<string, boolean>; skip: string[] }
+export interface Options {
+  address: string;
+  userTab: number | null;
+  /** After a freeze: load the views one at a time, and leave out the one that froze. */
+  oneByOne?: boolean;
+  without?: State[];
+}
 
 const MAX_RECORDING = 50 * 1024 * 1024;
+const FROZEN_AFTER = 5_000;
+const SIMULATED = STATES.filter((s) => s !== 'original');
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class Session {
   readonly code = crypto.randomUUID().slice(0, 13).replace('-', '');
   readonly views = new Map<State, View>();
   readonly answers: Recorded[] = [];
+  readonly site: URL;
   phase: Phase = 'starting';
   problem = '';
   usesWorker = false;
-  choices: Record<string, boolean> = {};
-  skip: string[] = [];
+  choices: Choices = { requests: {}, skip: [] };
+  /** The view that is open at full size. */
+  open: State | null = null;
+  /** The views stopped answering. They share one process, so one endless loop stops all of them. */
+  frozen = false;
+  /** The view that was loading when everything stopped. Only known when they load one at a time. */
+  suspect: State | null = null;
+  readonly without: State[];
   private size = 0;
   private boardTab = 0;
   private safety: number[] = [];
   private login: Login = { session: [], cookie: '' };
-  private waiting: { state: State; type: FromView['type']; done: (m: FromView) => void }[] = [];
-  private readonly site: URL;
+  private waiting: { state: State; type: FromView['type']; done: (m: FromView | null) => void }[] = [];
+  private queue: State[] = [];
+  private workers = 0;
+  private lastSeen = new Map<State, number>();
+  private lastLook = performance.now();
 
-  constructor(readonly address: string, readonly userTab: number | null, private place: (view: View) => void, private changedNow: () => void) {
-    this.site = new URL(address);
+  constructor(readonly options: Options, private place: (view: View) => void, private changedNow: () => void) {
+    this.site = new URL(options.address);
+    this.without = options.without ?? [];
     window.addEventListener('message', (e) => this.hear(e));
+    setInterval(() => this.lookForFreeze(), 1000);
   }
+
+  get canReload() { return this.phase === 'done' || this.phase === 'stopped'; }
+  get isProtected() { return this.safety.length > 0; }
 
   async start(): Promise<void> {
     try {
       this.boardTab = (await chrome.tabs.getCurrent())!.id!;
       await turnOffAll(this.boardTab);
-      await addScripts();
-      // 1. Logging out is blocked, and pages may be shown here.
+      await this.readChoices();
+      // 1. Logging out is blocked, and pages may be shown here. The scripts come second, so that
+      // an older board that is closing right now does not remove them again.
       await turnOn(['logout', 'show'], this.boardTab, this.site.hostname);
+      await addScripts();
       await this.copyLogin();
       if (this.usesWorker) await turnOn(['worker-logout'], this.boardTab, this.site.hostname);
       await this.load();
-    } catch (e) { this.stop(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { this.stop(words(e)); }
   }
 
   async reloadAll(): Promise<void> {
-    if (this.phase !== 'done' && this.phase !== 'stopped') return;
+    if (!this.canReload) return;
     // The reverse first: no view may be left when the save rule goes off.
     for (const v of this.views.values()) v.frame.remove();
     this.views.clear(); this.answers.length = 0; this.size = 0; this.problem = '';
-    try { await turnOff(this.safety); this.safety = []; await this.copyLogin(); await this.load(); } catch (e) { this.stop(e instanceof Error ? e.message : String(e)); }
+    try { await turnOff(this.safety); this.safety = []; await this.copyLogin(); await this.load(); } catch (e) { this.stop(words(e)); }
   }
 
-  letItFinish() { this.send('slow', { type: 'release' }); }
+  /** Loads one view again. The other views and the recording stay. */
+  reload(state: State) {
+    if (!this.isProtected) return;
+    if (state === 'original') this.create('original');
+    else void this.simulate([state]);
+  }
+  /** Opens one view at full size, or goes back to all six. */
+  show(state: State | null) { this.open = state; this.allowUse(); this.changedNow(); }
+  /** Loads a view that was left out after a freeze. */
+  bringBack(state: State) { this.without.splice(this.without.indexOf(state), 1); this.reload(state); }
+  letItFinish() {
+    const slow = this.views.get('slow');
+    if (!slow) return;
+    slow.released = true; this.send('slow', { type: 'release' }); this.changedNow();
+  }
+  reopen() {
+    const without = [...new Set([...this.without, ...(this.suspect && this.suspect !== 'original' ? [this.suspect] : [])])];
+    void chrome.runtime.sendMessage({ reopen: String(new URLSearchParams({ url: this.options.address, tab: String(this.options.userTab ?? ''), one: '1', without: without.join(',') })) });
+  }
 
+  // ---------------------------------------------------------------- what the user chose, remembered for each site
+  private get key() { return `choices ${this.site.origin}`; }
+  private async readChoices() {
+    const kept = (await chrome.storage.local.get(this.key))[this.key] as Partial<Choices> | undefined;
+    this.choices = { requests: { ...kept?.requests }, skip: [...(kept?.skip ?? [])] };
+  }
+  private keepChoices() { void chrome.storage.local.set({ [this.key]: this.choices }); this.changedNow(); }
+  chooseRequest(name: string, on: boolean) { this.choices.requests[name] = on; this.keepChoices(); this.again(SIMULATED); }
+  chooseField(field: string, emptied: boolean) {
+    this.choices.skip = emptied ? this.choices.skip.filter((f) => f !== field) : [...new Set([...this.choices.skip, field])];
+    this.keepChoices(); this.again(['missing']);
+  }
+  private dirty = new Set<State>();
+  private timer = 0;
+  /** Several clicks after each other load the views only once. */
+  private again(states: readonly State[]) {
+    if (!this.isProtected) return;
+    states.forEach((s) => this.dirty.add(s));
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => { const now = [...this.dirty]; this.dirty.clear(); if (this.isProtected) void this.simulate(now); }, 500);
+  }
+
+  // ---------------------------------------------------------------- loading
   private async load(): Promise<void> {
     // 2. Original loads like a normal refresh. It cannot be clicked yet.
     this.go('loading');
+    this.suspect = this.options.oneByOne ? 'original' : null;
     const ready = this.next('original', 'ready', 10_000), quiet = this.next('original', 'quiet', 10_000);
-    const original = this.create('original');
-    original.frame.inert = true;
+    this.create('original');
     if (!(await ready)) return this.stop(`${this.site.host} did not answer. Is your app running?`);
     await quiet;
     // 3. New writes wait, and Original gets private storage.
@@ -75,33 +156,80 @@ export class Session {
     try { this.safety = await turnOn(this.usesWorker ? ['save', 'worker-save'] : ['save'], this.boardTab, this.site.hostname); } catch { return this.stop('Saving could not be blocked, so PageStates stopped.'); }
     // 5. Original can be clicked.
     this.send('original', { type: 'clickable' });
-    original.frame.inert = false;
+    this.allowUse();
     // 6. Only now the simulated views, three at a time.
+    await this.simulate(SIMULATED);
+  }
+
+  /** Loads simulated views, a few at a time. Loading them all at once is too much for many development servers. */
+  private async simulate(states: readonly State[]): Promise<void> {
+    for (const state of states) {
+      if (this.without.includes(state)) continue;
+      this.views.get(state)?.frame.remove(); this.views.delete(state);
+      if (!this.queue.includes(state)) this.queue.push(state);
+    }
+    this.queue.sort((a, b) => STATES.indexOf(a) - STATES.indexOf(b));
     this.go('simulating');
-    const queue = STATES.filter((s) => s !== 'original');
-    await Promise.all([1, 2, 3].map(async () => {
-      for (let state = queue.shift(); state; state = queue.shift()) {
-        if (this.phase !== 'simulating') return;
-        if (!(await areOn(this.safety))) return this.stop('Saving could not be blocked, so PageStates stopped.');
+    const work = async () => {
+      for (let state = this.queue.shift(); state; state = this.queue.shift()) {
+        while (this.frozen) await wait(500);
+        if (!this.isProtected || !(await areOn(this.safety))) return this.stop('Saving could not be blocked, so PageStates stopped.');
+        if (this.options.oneByOne) this.suspect = state;
         const loaded = this.next(state, 'quiet', 6_000);
         this.create(state);
         await loaded;
       }
-    }));
-    if (this.phase === 'simulating') this.go('done');
+    };
+    const started: Promise<void>[] = [];
+    while (this.workers < (this.options.oneByOne ? 1 : 3) && this.queue.length) { this.workers++; started.push(work().finally(() => { this.workers--; })); }
+    await Promise.all(started);
+    if (this.phase === 'simulating' && !this.workers && !this.queue.length) this.go('done');
   }
 
   private create(state: State): View {
-    if (state !== 'original' && !this.safety.length) throw new Error('No simulated view without the save rule');
+    if (state !== 'original' && !this.isProtected) throw new Error('No simulated view without the save rule');
+    this.views.get(state)?.frame.remove();
     const frame = document.createElement('iframe');
-    frame.name = writeName({ state, code: this.code, isPrivate: false });
+    frame.name = writeName({ state, code: this.code, isPrivate: state === 'original' && this.isProtected });
     frame.title = state;
+    frame.inert = true;
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-    frame.src = this.address;
-    const view: View = { state, frame, ready: false, quiet: false, blocked: [], changed: new Map() };
+    frame.src = this.options.address;
+    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map() };
+    let readyAtLastLoad = 0;
+    frame.addEventListener('load', async () => {
+      // Every page that the page script can reach has said "ready" by now. Another website never does.
+      await wait(1_000);
+      const times = this.timesReady.get(view) ?? 0;
+      if (this.views.get(state) !== view || this.frozen) return;
+      view.gone = times === readyAtLastLoad; readyAtLastLoad = times;
+      if (view.gone) this.waiting = this.waiting.filter((w) => w.state !== state || (w.done(null), false));
+      this.changedNow();
+    });
     this.views.set(state, view);
+    this.lastSeen.delete(state);
     this.place(view);
+    this.allowUse();
     return view;
+  }
+  private timesReady = new WeakMap<View, number>();
+  /** Only the view at full size can be used, and Original only when its saving is blocked. */
+  private allowUse() { for (const v of this.views.values()) { const locked = !(v.state === this.open && this.isProtected); if (v.frame.inert !== locked) v.frame.inert = locked; } }
+
+  // ---------------------------------------------------------------- freezes
+  private lookForFreeze() {
+    const now = performance.now();
+    // The browser slows down hidden tabs, and a sleeping computer stops everything. Start counting again.
+    if (document.hidden || now - this.lastLook > 3_000) for (const s of this.lastSeen.keys()) this.lastSeen.set(s, now);
+    this.lastLook = now;
+    const frozen = this.phase !== 'stopped' && this.areSilent(now);
+    if (frozen !== this.frozen) { this.frozen = frozen; this.changedNow(); }
+  }
+
+  /** One silent view may just be loading another page. When all of them are silent, something is stuck. */
+  private areSilent(now: number) {
+    const seen = [...this.lastSeen].filter(([s]) => this.views.get(s)?.gone === false);
+    return seen.length > 0 && seen.every(([, at]) => now - at > FROZEN_AFTER);
   }
 
   // ---------------------------------------------------------------- messages
@@ -109,10 +237,17 @@ export class Session {
     const view = [...this.views.values()].find((v) => v.frame.contentWindow === e.source);
     const m = view && e.origin === this.site.origin ? readMessage(e.data, this.code, view.state) : null;
     if (!view || !m) return;
-    if (m.type === 'ready') { view.ready = true; view.quiet = false; view.blocked = []; view.changed.clear(); if (view.state !== 'original' || this.safety.length) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices, skip: this.skip }); }
+    this.lastSeen.set(view.state, performance.now());
+    if (m.type === 'alive') return;
+    if (m.type === 'escape') { if (this.open === view.state) this.show(null); return; }
+    if (m.type === 'ready') {
+      this.timesReady.set(view, (this.timesReady.get(view) ?? 0) + 1);
+      view.ready = true; view.gone = false; view.quiet = false; view.released = false; view.blocked = []; view.changed.clear();
+      if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: view.state === 'missing' ? this.choices.skip : [] });
+    }
     else if (m.type === 'quiet') view.quiet = true;
     else if (m.type === 'worker') void this.sawWorker();
-    else if (m.type === 'blocked') view.blocked.push({ what: m.what, why: m.why });
+    else if (m.type === 'blocked') view.blocked.push({ what: m.what, why: m.why, early: !view.quiet });
     else if (m.type === 'changed') view.changed.set(m.request, m.fields);
     else if (m.type === 'recorded') this.keep(m.answer, view.state);
     for (const w of [...this.waiting]) if (w.state === view.state && w.type === m.type) { this.waiting.splice(this.waiting.indexOf(w), 1); w.done(m); }
@@ -128,22 +263,23 @@ export class Session {
     if (this.usesWorker) return;
     this.usesWorker = true;
     // Seen while loading, or after a code change: the rules have to follow at once.
-    try { await turnOn(['worker-logout'], this.boardTab, this.site.hostname); if (this.safety.length) this.safety.push(...(await turnOn(['worker-save'], this.boardTab, this.site.hostname))); } catch { this.stop('Saving could not be blocked, so PageStates stopped.'); }
+    try { await turnOn(['worker-logout'], this.boardTab, this.site.hostname); if (this.isProtected) this.safety.push(...(await turnOn(['worker-save'], this.boardTab, this.site.hostname))); } catch { this.stop('Saving could not be blocked, so PageStates stopped.'); }
   }
   private send(state: State, m: FromBoard) { this.views.get(state)?.frame.contentWindow?.postMessage({ code: this.code, ...m }, this.site.origin); }
   private next(state: State, type: FromView['type'], ms: number): Promise<FromView | null> {
-    return Promise.race([new Promise<FromView>((done) => this.waiting.push({ state, type, done })), wait(ms).then(() => null)]);
+    return Promise.race([new Promise<FromView | null>((done) => this.waiting.push({ state, type, done })), wait(ms).then(() => null)]);
   }
   private go(phase: Phase) { this.phase = phase; this.changedNow(); }
   private stop(problem: string) {
-    for (const v of this.views.values()) if (v.state !== 'original' || !this.safety.length) v.frame.remove();
+    this.queue.length = 0;
+    for (const v of [...this.views.values()]) if (v.state !== 'original' || !this.isProtected) { v.frame.remove(); this.views.delete(v.state); }
     this.problem = problem; this.go('stopped');
   }
 
   // ---------------------------------------------------------------- logins, through the extension's own channel only
   private async copyLogin(): Promise<void> {
-    if (this.userTab === null) return;
-    const read = await chrome.scripting.executeScript({ target: { tabId: this.userTab }, func: async () => ({ origin: location.origin, session: Object.entries(sessionStorage), cookie: document.cookie, worker: ((await navigator.serviceWorker?.getRegistrations().catch(() => [])) ?? []).length > 0 }) }).catch(() => []);
+    if (this.options.userTab === null) return;
+    const read = await chrome.scripting.executeScript({ target: { tabId: this.options.userTab }, func: async () => ({ origin: location.origin, session: Object.entries(sessionStorage), cookie: document.cookie, worker: ((await navigator.serviceWorker?.getRegistrations().catch(() => [])) ?? []).length > 0 }) }).catch(() => []);
     const login = read[0]?.result;
     if (!login || login.origin !== this.site.origin) return;
     this.login = { session: login.session as [string, string][], cookie: login.cookie };
@@ -160,20 +296,20 @@ export class Session {
       };
       chrome.runtime.onMessage.addListener(hear);
     });
-    frame.src = this.address;
+    frame.src = this.options.address;
     document.body.append(frame);
     await Promise.race([ready, wait(5_000)]);
     frame.remove();
   }
   /** A login that was renewed while Original loaded goes back to the user's tab, or that tab would be signed out later. */
   private async giveLoginBack(): Promise<void> {
-    if (this.userTab === null) return;
+    if (this.options.userTab === null) return;
     const now: LoginAfterLoad | undefined = await Promise.race([chrome.tabs.sendMessage(this.boardTab, { readLogin: this.code }).catch(() => undefined), wait(2_000).then(() => undefined)]);
     if (!now) return;
     const old = new Map(this.login.session);
     const renewed = now.session.filter(([k, v]) => old.has(k) && old.get(k) !== v).map(([k, v]): [string, string, string] => [k, old.get(k)!, v]);
     if (!renewed.length && !now.cookieWrites.length) return;
-    await chrome.scripting.executeScript({ target: { tabId: this.userTab }, args: [this.site.origin, renewed, now.cookieWrites], func: (origin: string, session: [string, string, string][], cookies: string[]) => {
+    await chrome.scripting.executeScript({ target: { tabId: this.options.userTab }, args: [this.site.origin, renewed, now.cookieWrites], func: (origin: string, session: [string, string, string][], cookies: string[]) => {
       if (location.origin !== origin) return;
       for (const [key, before, after] of session) if (sessionStorage.getItem(key) === before) sessionStorage.setItem(key, after);
       for (const cookie of cookies) document.cookie = cookie;

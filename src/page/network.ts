@@ -193,6 +193,14 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
     }
   }
 
+  // ---------------------------------------------------------------- new tabs: the sandbox stops them, this only says so
+  const newTab = () => blocked('New tab', 'A new tab would be your real app');
+  w.open = () => { newTab(); return null; };
+  w.addEventListener('click', (e: MouseEvent) => {
+    const link = (e.composedPath()[0] as Element | undefined)?.closest?.('a[href], area[href]') as HTMLAnchorElement | null | undefined;
+    if (link && !e.defaultPrevented && (e.ctrlKey || e.metaKey || e.shiftKey || /^_blank$/i.test(link.target))) newTab();
+  });
+
   // ---------------------------------------------------------------- forms, links and scripts that leave the page
   w.navigation?.addEventListener('navigate', (e: any) => {
     const logout = isLogout(e.destination.url);

@@ -50,3 +50,18 @@ export async function openBoard(b: Browser, url: string, until: string | null = 
 }
 export const text = async (f: Frame) => (await f.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').trim();
 export const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+/** Clicks inside a live page with the real mouse, at the place where the element is on the board. */
+export async function clickIn(board: Board, state: State, selector: string, { isOpen = true } = {}) {
+  const at = await board.view(state).evaluate((s) => { const r = document.querySelector(s)!.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, selector);
+  const frame = await board.page.evaluate((s) => { const f = [...document.querySelectorAll('iframe')].find((x) => x.name.startsWith(`pagestates:${s}:`))!; const r = f.getBoundingClientRect(); return { x: r.x, y: r.y, scale: r.width / f.clientWidth }; }, state);
+  const x = frame.x + at.x * frame.scale, y = frame.y + at.y * frame.scale;
+  if (isOpen) {
+    // A view that just opened gets the mouse a moment later. Move it until the page notices.
+    await board.view(state).evaluate(() => { (window as any).felt = false; addEventListener('mousemove', () => { (window as any).felt = true; }, { once: true }); });
+    for (let i = 0; !(await board.view(state).evaluate(() => (window as any).felt)); i++) { if (i > 100) throw new Error(`${state} never got the mouse`); await board.page.mouse.move(x + (i % 2), y); await sleep(30); }
+  }
+  await board.page.mouse.click(x, y);
+}
+export const says = (page: Page, words: string) => page.getByText(words, { exact: false }).first().waitFor({ timeout: 12_000 });
+/** Forgets the choices that an earlier test saved. */
+export async function forgetChoices(b: Browser) { const p = await b.ctx.newPage(); await p.goto(`chrome-extension://${b.id}/board.html`); await p.evaluate(() => chrome.storage.local.clear()); await p.close(); }

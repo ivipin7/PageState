@@ -1,0 +1,52 @@
+// What can be switched on and off on the board.
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
+import { startServer, type TestServer } from '../apps/server.ts';
+import { forgetChoices, openBoard, startBrowser, text, type Browser } from './harness.ts';
+
+let b: Browser, server: TestServer;
+beforeAll(async () => { [b, server] = await Promise.all([startBrowser(), startServer()]); });
+afterAll(async () => { await b?.close(); await server?.close(); });
+afterEach(() => b.closeTabs());
+beforeEach(async () => { server.writes.length = server.reads.length = 0; await forgetChoices(b); });
+const open = (path: string) => openBoard(b, server.origin + path);
+
+test('requests can be switched off, and the choice is remembered', async () => {
+  let board = await open('/fetch'); let { page } = board;
+  const list = () => page.locator('#requests');
+  await page.getByRole('button', { name: 'Choose requests (2 of 2)' }).click();
+  expect(await list().locator('code').allInnerTexts()).toEqual(['GET /api/orders', 'POST /api/seen']);
+  server.reads.length = 0;
+  await list().getByRole('switch', { name: 'GET /api/orders' }).click();
+  await board.until('simulating'); await board.until('done');
+  for (const state of ['empty', 'slow', 'error', 'long', 'missing'] as const) expect(await text(board.view(state)), state).toContain('Walnut desk lamp from Salem');
+  expect(server.reads).toEqual([]); // the recording is used again
+  await page.close();
+  board = await open('/fetch'); page = board.page;
+  await page.getByRole('button', { name: 'Choose requests (1 of 2)' }).click();
+  expect(await text(board.view('empty'))).toContain('Walnut desk lamp from Salem');
+  await list().getByRole('switch', { name: 'GET /api/orders' }).click();
+  await board.until('simulating'); await board.until('done');
+  expect(await text(board.view('empty'))).toContain('No orders yet');
+});
+
+test('an emptied field can be switched off, and only Missing data loads again', async () => {
+  const board = await open('/fetch'), { page } = board;
+  const loads = () => server.pages.filter((p) => p === '/fetch').length, before = loads();
+  await page.getByRole('button', { name: 'Emptied fields (2)' }).click();
+  await page.locator('#fields').getByRole('switch', { name: 'data[].title' }).click();
+  await board.until('simulating'); await board.until('done');
+  expect(await text(board.view('missing'))).toContain('Walnut desk lamp from (no city) ORD-2');
+  expect(loads()).toBe(before + 1);
+  expect(await text(board.view('long'))).toContain('Walnut desk lamp Walnut desk lamp'); // Long text does not follow this choice
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Emptied fields (1)' }).waitFor();
+});
+
+test('the slow view can finish, and be slow again', async () => {
+  const board = await open('/fetch'), { page } = board;
+  await page.click('#finish');
+  await board.view('slow').waitForFunction(() => document.body.innerText.includes('Walnut desk lamp'));
+  await page.getByRole('button', { name: 'Make it slow again' }).click();
+  await page.locator('#finish').waitFor();
+  expect(await text(board.view('slow'))).toContain('Loading...');
+});

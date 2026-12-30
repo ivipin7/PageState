@@ -9,7 +9,7 @@ export function readMessage(data: any, code: string, state: State): FromView | n
   if (typeof data !== 'object' || data === null || data.code !== code || data.state !== state) return null;
   switch (data.type) {
     case 'ready': return { type: 'ready', state };
-    case 'quiet': case 'worker': return { type: data.type };
+    case 'quiet': case 'worker': case 'alive': case 'escape': return { type: data.type };
     case 'held': return isTextList(data.notCopied) ? { type: 'held', notCopied: data.notCopied } : null;
     case 'blocked': return isText(data.what) && isText(data.why) ? { type: 'blocked', what: data.what, why: data.why } : null;
     case 'changed': return isText(data.request) && isTextList(data.fields) ? { type: 'changed', request: data.request, fields: data.fields } : null;

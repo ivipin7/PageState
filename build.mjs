@@ -13,9 +13,10 @@ mkdirSync('dist');
 const shared = { bundle: true, target: 'chrome130', logLevel: 'warning', legalComments: 'none', define: { EXTENSION_ORIGIN: JSON.stringify(`chrome-extension://${id}`) } };
 await Promise.all([
   build({ ...shared, entryPoints: { page: 'src/page/start.ts', prepare: 'src/page/prepare.ts' }, outdir: 'dist', format: 'iife' }),
-  build({ ...shared, entryPoints: { background: 'src/background.ts', board: 'src/board/main.ts' }, outdir: 'dist', format: 'esm' }),
+  build({ ...shared, entryPoints: { background: 'src/background.ts', board: 'src/board/main.tsx' }, outdir: 'dist', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' }),
 ]);
 cpSync('src/board/board.html', 'dist/board.html');
 cpSync('src/board/board.css', 'dist/board.css');
+cpSync('src/icons', 'dist/icons', { recursive: true });
 writeFileSync('dist/manifest.json', JSON.stringify(manifest, null, 2));
 console.log(`Built dist/ for ${id}`);

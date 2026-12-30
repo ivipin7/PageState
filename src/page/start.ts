@@ -48,6 +48,12 @@ function run(state: State, code: string, wasPrivate: boolean) {
     tell({ type: 'held', notCopied: refused });
   }
 
+  window.addEventListener('keydown', (e) => {
+    // Dialogs in the page use Esc too, so they come first.
+    if (e.isTrusted && e.key === 'Escape' && !document.querySelector('dialog[open], [role=dialog], [popover]:popover-open')) setTimeout(() => { if (!e.defaultPrevented) tell({ type: 'escape' }); });
+  });
+
   tell({ type: 'ready', state });
+  setInterval(() => tell({ type: 'alive' }), 1000);
   void whenQuiet(engine).then(() => tell({ type: 'quiet' }));
 }

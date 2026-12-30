@@ -16,6 +16,8 @@ export type FromView =
   | { type: 'ready'; state: State }
   | { type: 'recorded'; answer: Recorded }
   | { type: 'quiet' }
+  | { type: 'alive' } // sent every second, so the board notices a freeze
+  | { type: 'escape' } // Esc was pressed, and the page did not use it
   | { type: 'worker' } // the app uses a service worker or a shared worker
   | { type: 'held'; notCopied: string[] } // Original holds new writes and has private storage
   | { type: 'blocked'; what: string; why: string }
