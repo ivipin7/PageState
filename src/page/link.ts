@@ -1,6 +1,7 @@
 // The messages between a view and the board, and how a view is named.
 import type { Recorded } from '../core/match.ts';
 import type { State } from '../core/states.ts';
+import type { PageError, Seen } from '../core/warnings.ts';
 
 export const TAG = 'pagestates';
 
@@ -16,6 +17,9 @@ export type FromView =
   | { type: 'ready'; state: State }
   | { type: 'recorded'; answer: Recorded }
   | { type: 'quiet' }
+  | { type: 'seen'; seen: Seen } // what a person can see, just before `quiet` and after every change
+  | { type: 'error'; error: PageError }
+  | { type: 'touched' } // the user clicked or typed in this view
   | { type: 'alive' } // sent every second, so the board notices a freeze
   | { type: 'escape' } // Esc was pressed, and the page did not use it
   | { type: 'worker' } // the app uses a service worker or a shared worker

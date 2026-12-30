@@ -1,5 +1,7 @@
 // Every word the board says about a state, and what it can say about a view.
 import type { State } from '../core/states.ts';
+import type { Warning } from '../core/warnings.ts';
+import { askedForMore } from './found.ts';
 import type { Session, View } from './session.ts';
 
 export const NAMES: Record<State, string> = { original: 'Original', empty: 'Empty', slow: 'Slow', error: 'Server error', long: 'Long text', missing: 'Missing data' };
@@ -21,6 +23,7 @@ export const NO_REQUESTS = "This page got its data before it reached the browser
 export const ALL_OFF = 'Every request is switched off, so the other views change nothing.';
 export const WORKER = 'This app uses a background worker. While this board is open, saving may also be blocked in your other localhost tabs that use one.';
 export const INTRO = 'These are live copies of your page. Click one to use it.';
+export const LOGIN_RAN_OUT = 'Your login ran out on this board. Your own tab is not affected.';
 export const NOT_YET = 'One moment. Saving is not blocked yet.';
 
 /** True when a view that should differ from Original had nothing to change. */
@@ -31,7 +34,7 @@ export function changedNothing(view: View): boolean {
 export type Fix = 'reload' | 'bring-back';
 export interface Note { text: string; detail?: string; fix?: Fix }
 
-/** The one thing worth saying about a view now, or null. */
+/** What is worth saying about a view now, besides its warnings, or null. */
 export function noteFor(session: Session, state: State): Note | null {
   const view = session.views.get(state);
   if (session.without.includes(state)) return { text: 'Left out, because it froze the board.', fix: 'bring-back' };
@@ -41,10 +44,12 @@ export function noteFor(session: Session, state: State): Note | null {
   const last = view.blocked.at(-1);
   if (last?.what === 'New tab') return { text: 'Not opened. A new tab would be your real app.' };
   if (changedNothing(view)) return { text: NOTHING[state]! };
-  const inOriginal = new Set(session.views.get('original')?.blocked.map((b) => b.what));
-  const asked = state === 'original' ? [] : view.blocked.filter((b) => b.early && b.why === 'It may change data' && !inOriginal.has(b.what));
-  if (asked.length) return { text: 'This view asked for something new, so part of it may look wrong.', detail: list(asked.map((b) => b.what)) };
-  if (last) return { text: `Not sent: ${last.what}`, detail: last.why };
+  if (session.isTrying(state)) return { text: 'Still trying…', detail: 'The app asks again before it gives up.' };
+  const asked = askedForMore(session.views, state);
+  if (asked.length) return { text: 'This view asked for something new, so part of it may look wrong.', detail: list(asked) };
+  // Only what the user did. Many pages also send small reports by themselves.
+  const saved = view.blocked.findLast((b) => b.byUser);
+  if (saved) return { text: `Not sent: ${saved.what}`, detail: saved.why };
   return null;
 }
 export const list = (all: string[]) => [...new Set(all)].join(', ');
@@ -56,7 +61,14 @@ export function progress(session: Session): string {
     case 'loading': return 'Loading your page…';
     case 'protecting': return 'Blocking saves…';
     case 'simulating': return `Loading the other views: ${ready} of ${5 - session.without.length}`;
-    case 'done': return 'Ready';
+    case 'done': return session.isSettled ? summary(session) : 'Server error is still trying…';
     case 'stopped': return '';
   }
+}
+/** Things to look at. "No effect" only informs. */
+export const isCounted = (w: Warning) => w.kind !== 'no-effect';
+function summary(session: Session): string {
+  if (![...session.views.values()].some((v) => v.changed.size)) return 'Ready';
+  const count = [...session.warnings.values()].flat().filter(isCounted).length;
+  return count ? `${count} ${count === 1 ? 'thing' : 'things'} to look at` : 'Nothing stood out. Look through the views yourself: only you know if they are right.';
 }

@@ -8,7 +8,7 @@ PageStates is a browser extension for frontend developers. Click it on any page 
 
 ![The PageStates board: one orders page shown as Original, Empty, Slow, Server error, Long text and Missing data](docs/board.png)
 
-This demo page looks finished, but the board shows four mistakes at once. A broken server looks just like a week without orders. An empty list says nothing. Long names run into each other. And one customer without a name leaves the page on "Loading orders…" forever.
+This demo page looks finished, but the board shows four mistakes at once. It points out two of them itself: a broken server looks just like a week without orders, and one customer without a name crashes the page. The other two are easy to see: long names run into each other, and an empty list says nothing at all.
 
 | View | What it shows |
 |---|---|
@@ -22,6 +22,21 @@ This demo page looks finished, but the board shows four mistakes at once. A brok
 There is nothing to set up: no mock files, no stories, and no changes to your code. PageStates loads your page once, records the answers of its data requests, and changes them for each view.
 
 Click a view to open it at full size and use it like the real page.
+
+## What it points out
+
+| Warning | Example |
+|---|---|
+| The page, or a part of it, crashed | *Crashed: Cannot read properties of null (reading 'split')* |
+| An error screen replaced the page | *An error screen replaced part of the page* |
+| Nothing is shown | *Blank page* |
+| A failed page looks like another state | *Looks the same as Empty* |
+| One part of the page belongs to another state | *Says “No orders yet”, like Empty*, or *Still says “Loading…”, like Slow* |
+| Words from the code | *Shows the word “null”* |
+| The page scrolls sideways | *Wider than the screen by 240 pixels* |
+| The app went to another page | *Sent to another page: /login* |
+
+A warning says what was seen, never that your page is wrong. No warning does not mean that all is well, so look through the views yourself.
 
 ## Try it
 
@@ -69,7 +84,7 @@ It can't do these things yet:
 - Change data that the server put into the page before it arrived, as the Next.js App Router often does. The board tells you when it finds no requests.
 - Simulate live connections, such as WebSocket.
 - Show phone width.
-- Point out the problems by itself. Warnings for crashed, blank and unchanged views come next.
+- Notice text that runs over other text, or a crash inside a web component. You have to spot those yourself.
 
 Not tested yet: macOS, apps that already use Mock Service Worker, and live code updates in every framework.
 
@@ -78,14 +93,14 @@ Not tested yet: macOS, apps that already use Mock Service Worker, and live code 
 ```sh
 npm run types          # check the types
 npm test               # unit tests, a few seconds
-npm run test:browser   # tests in a real browser, about a minute
+npm run test:browser   # tests in a real browser, about two minutes
 ```
 
 The browser tests use Edge. Set `PS_BROWSER=chrome` to use Chrome.
 
 | Folder | What is in it |
 |---|---|
-| `src/core` | The rules: what a data request is, what counts as saving, and how each state changes an answer |
+| `src/core` | The rules: what a data request is, what counts as saving, and how each state changes an answer, and when a view gets a warning |
 | `src/page` | The script inside each view: requests, saving and storage |
 | `src/board` | The board: the safe loading order, and the screen |
 | `src/rules.ts` | The browser rules that block saving and logging out |

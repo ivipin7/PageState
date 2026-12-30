@@ -1,7 +1,7 @@
 // What can be switched on and off on the board.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { startServer, type TestServer } from '../apps/server.ts';
-import { forgetChoices, openBoard, startBrowser, text, type Browser } from './harness.ts';
+import { forgetChoices, openBoard, says, startBrowser, text, type Browser } from './harness.ts';
 
 let b: Browser, server: TestServer;
 beforeAll(async () => { [b, server] = await Promise.all([startBrowser(), startServer()]); });
@@ -49,4 +49,14 @@ test('the slow view can finish, and be slow again', async () => {
   await page.getByRole('button', { name: 'Make it slow again' }).click();
   await page.locator('#finish').waitFor();
   expect(await text(board.view('slow'))).toContain('Loading...');
+});
+
+test('a login that runs out while the board is open', async () => {
+  const board = await open('/fetch');
+  await b.ctx.route('**/api/orders*', (route) => route.fulfill({ status: 401, json: { message: 'signed out' } }));
+  await board.view('original').evaluate(() => fetch('/api/orders'));
+  await says(board.page, 'Your login ran out on this board. Your own tab is not affected.');
+  await b.ctx.unroute('**/api/orders*');
+  await board.page.click('#reload'); await board.until('done');
+  expect(await board.page.locator('.alert').count()).toBe(0);
 });

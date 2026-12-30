@@ -1,10 +1,12 @@
 // Runs one board, in the order that keeps the user's data safe. That order must never change.
 import type { Recorded } from '../core/match.ts';
 import { STATES, type State } from '../core/states.ts';
+import { findWarnings, isStillTrying, type Looks, type PageError, type Seen, type Warning } from '../core/warnings.ts';
 import { TAG, writeName, type FromBoard, type FromView } from '../page/link.ts';
 import type { Login, LoginAfterLoad } from '../page/prepare.ts';
 import { areOn, turnOff, turnOffAll, turnOn } from '../rules.ts';
 import { addScripts } from '../scripts.ts';
+import { askedForMore, findTexts } from './found.ts';
 import { readMessage } from './messages.ts';
 
 export interface View {
@@ -17,8 +19,16 @@ export interface View {
   gone: boolean;
   /** The slow view received its data. */
   released: boolean;
-  blocked: { what: string; why: string; early: boolean }[];
+  blocked: { what: string; why: string; early: boolean; byUser: boolean }[];
   changed: Map<string, string[]>;
+  /** What a person can see, or null until the page is quiet. */
+  seen: Seen | null;
+  errors: PageError[];
+  /** The user clicked or typed in this view. */
+  touched: boolean;
+  /** When each request failed in Server error. An app may try again a few times. */
+  tries: Map<string, number[]>;
+  readyAt: number;
 }
 export type Phase = 'starting' | 'loading' | 'protecting' | 'simulating' | 'done' | 'stopped';
 export interface Choices { requests: Record<string, boolean>; skip: string[] }
@@ -32,8 +42,10 @@ export interface Options {
 
 const MAX_RECORDING = 50 * 1024 * 1024;
 const FROZEN_AFTER = 5_000;
+const PATIENCE = 15_000; // for an app that tries a failed request again and again
 const SIMULATED = STATES.filter((s) => s !== 'original');
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+const isCrash = (w: Warning) => w.kind === 'crashed' || w.kind === 'replaced';
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class Session {
@@ -52,6 +64,10 @@ export class Session {
   /** The view that was loading when everything stopped. Only known when they load one at a time. */
   suspect: State | null = null;
   readonly without: State[];
+  /** What stands out in each view. */
+  warnings = new Map<State, Warning[]>();
+  /** The server no longer accepts the login that this board uses. */
+  loginRanOut = false;
   private size = 0;
   private boardTab = 0;
   private safety: number[] = [];
@@ -66,7 +82,7 @@ export class Session {
     this.site = new URL(options.address);
     this.without = options.without ?? [];
     window.addEventListener('message', (e) => this.hear(e));
-    setInterval(() => this.lookForFreeze(), 1000);
+    setInterval(() => { this.lookForFreeze(); this.lookForTries(); }, 1000);
   }
 
   get canReload() { return this.phase === 'done' || this.phase === 'stopped'; }
@@ -91,7 +107,7 @@ export class Session {
     if (!this.canReload) return;
     // The reverse first: no view may be left when the save rule goes off.
     for (const v of this.views.values()) v.frame.remove();
-    this.views.clear(); this.answers.length = 0; this.size = 0; this.problem = '';
+    this.views.clear(); this.warnings.clear(); this.answers.length = 0; this.size = 0; this.problem = ''; this.loginRanOut = false;
     try { await turnOff(this.safety); this.safety = []; await this.copyLogin(); await this.load(); } catch (e) { this.stop(words(e)); }
   }
 
@@ -195,7 +211,7 @@ export class Session {
     frame.inert = true;
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
     frame.src = this.options.address;
-    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map() };
+    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, errors: [], touched: false, tries: new Map(), readyAt: 0 };
     let readyAtLastLoad = 0;
     frame.addEventListener('load', async () => {
       // Every page that the page script can reach has said "ready" by now. Another website never does.
@@ -207,7 +223,7 @@ export class Session {
       this.changedNow();
     });
     this.views.set(state, view);
-    this.lastSeen.delete(state);
+    this.lastSeen.delete(state); this.warnings.delete(state);
     this.place(view);
     this.allowUse();
     return view;
@@ -232,6 +248,41 @@ export class Session {
     return seen.length > 0 && seen.every(([, at]) => now - at > FROZEN_AFTER);
   }
 
+  // ---------------------------------------------------------------- what stands out
+  /** Server error, while the app is still trying its requests again. */
+  isTrying(state: State): boolean {
+    const view = this.views.get(state), now = performance.now();
+    return state === 'error' && !!view?.ready && !view.gone && now - view.readyAt < PATIENCE && [...view.tries.values()].some((t) => isStillTrying(t, now));
+  }
+  /** Every view can be judged now. */
+  get isSettled() { return this.phase === 'done' && !this.isTrying('error'); }
+  private wasTrying = false;
+  private lookForTries() {
+    const trying = this.isTrying('error');
+    if (trying === this.wasTrying) return;
+    this.wasTrying = trying; this.judge(); this.changedNow();
+  }
+  private judge() {
+    const looks: Looks = {};
+    for (const [state, v] of this.views) if (v.quiet && !v.gone && v.seen && !this.isTrying(state)) looks[state] = { seen: v.seen, errors: v.errors, changed: [...v.changed.values()].some((fields) => fields.length) || (v.changed.size > 0 && (state === 'slow' || state === 'error')) };
+    for (const state of SIMULATED) {
+      // A view that got no answer to something new may be broken because of PageStates, not because of the app.
+      const judge = () => (askedForMore(this.views, state).length ? [] : findWarnings(state, looks, () => findTexts(this.answers, this.choices, state)));
+      let found = judge();
+      // The page came back after a crash, for example because the code was repaired. Its old errors say nothing now.
+      if (looks[state] && !found.some(isCrash) && this.warnings.get(state)?.some(isCrash)) { this.views.get(state)!.errors.length = 0; found = judge(); }
+      if (found.length) this.warnings.set(state, found); else this.warnings.delete(state);
+    }
+  }
+  /** Keeps what a page shows by itself. What the user did in a view must not look like a problem of the state. */
+  private look(view: View, seen: Seen, isNewPage: boolean) {
+    const isElsewhere = view.seen !== null && view.seen.path !== seen.path;
+    if (isNewPage && !isElsewhere) view.touched = false; // loaded again, for example after a code change
+    if (view.touched && (view.state === 'original' || isElsewhere)) return;
+    if (view.released) return; // Slow has its data now, and is no longer slow
+    view.seen = seen;
+  }
+
   // ---------------------------------------------------------------- messages
   private hear(e: MessageEvent) {
     const view = [...this.views.values()].find((v) => v.frame.contentWindow === e.source);
@@ -242,20 +293,26 @@ export class Session {
     if (m.type === 'escape') { if (this.open === view.state) this.show(null); return; }
     if (m.type === 'ready') {
       this.timesReady.set(view, (this.timesReady.get(view) ?? 0) + 1);
-      view.ready = true; view.gone = false; view.quiet = false; view.released = false; view.blocked = []; view.changed.clear();
+      view.ready = true; view.gone = false; view.quiet = false; view.released = false; view.blocked = []; view.changed.clear(); view.errors = []; view.tries.clear(); view.readyAt = performance.now();
       if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: view.state === 'missing' ? this.choices.skip : [] });
     }
     else if (m.type === 'quiet') view.quiet = true;
+    else if (m.type === 'seen') { this.look(view, m.seen, !view.quiet); }
+    else if (m.type === 'error') view.errors.push(m.error);
+    else if (m.type === 'touched') view.touched = true;
     else if (m.type === 'worker') void this.sawWorker();
-    else if (m.type === 'blocked') view.blocked.push({ what: m.what, why: m.why, early: !view.quiet });
-    else if (m.type === 'changed') view.changed.set(m.request, m.fields);
+    else if (m.type === 'blocked') view.blocked.push({ what: m.what, why: m.why, early: !view.quiet, byUser: view.touched && !view.blocked.some((b) => b.what === m.what && !b.byUser) });
+    else if (m.type === 'changed') { view.changed.set(m.request, m.fields); if (view.state === 'error') view.tries.set(m.request, [...(view.tries.get(m.request) ?? []), performance.now()]); }
     else if (m.type === 'recorded') this.keep(m.answer, view.state);
     for (const w of [...this.waiting]) if (w.state === view.state && w.type === m.type) { this.waiting.splice(this.waiting.indexOf(w), 1); w.done(m); }
+    if (['ready', 'quiet', 'seen', 'error', 'changed'].includes(m.type)) this.judge();
     this.changedNow();
   }
   private keep(answer: Recorded, from: State) {
     this.size += answer.text?.length ?? 0;
     const kept = this.size > MAX_RECORDING ? { ...answer, text: null, tooLarge: true } : answer;
+    // The same request worked before. Now the server says that nobody is signed in.
+    if (this.phase !== 'loading' && kept.status === 401 && this.answers.some((a) => a.status < 300 && a.status > 0 && a.method === kept.method && a.url.split('?')[0] === kept.url.split('?')[0])) this.loginRanOut = true;
     this.answers.push(kept);
     for (const v of this.views.values()) if (v.state !== from && v.ready) this.send(v.state, { type: 'more', answer: kept });
   }

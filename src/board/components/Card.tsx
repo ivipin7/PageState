@@ -5,6 +5,7 @@ import type { Session } from '../session.ts';
 import { changedNothing, MEANS, NAMES, noteFor } from '../text.ts';
 import { Glyph } from './Glyph.tsx';
 import { Actions } from './Actions.tsx';
+import { CardWarning } from './Warnings.tsx';
 
 const WIDTH = 1280, HEIGHT = 800;
 
@@ -28,7 +29,7 @@ function Box({ state, full, boxes }: { state: State; full: boolean; boxes: Map<S
 
 export function Card({ session, state, boxes, dimmed }: { session: Session; state: State; boxes: Map<State, HTMLElement>; dimmed: boolean }) {
   const view = session.views.get(state), full = session.open === state, other = session.open !== null && !full;
-  const note = noteFor(session, state);
+  const note = noteFor(session, state), warnings = session.warnings.get(state) ?? [];
   const shown = view?.ready && !view.gone;
   // At full size, the note is already above the page.
   const waiting = (!full && note?.text) || (!view ? (note ? '' : 'Waiting for its turn') : view.gone ? '' : `Loading ${NAMES[state]}…`);
@@ -40,7 +41,7 @@ export function Card({ session, state, boxes, dimmed }: { session: Session; stat
         {!shown && <div class="wait"><Glyph state={state} /><p>{waiting}</p></div>}
         {!full && <button type="button" class="open" id={`open-${state}`} aria-label={`Open ${NAMES[state]} at full size`} onClick={() => session.show(state)} />}
       </div>
-      {!full && <footer><Actions session={session} state={state} />{shown && note && <p class="note" title={note.detail}>{note.text}</p>}</footer>}
+      {!full && <footer><Actions session={session} state={state} />{shown && (warnings.length ? <CardWarning all={warnings} /> : note && <p class="note" title={note.detail}>{note.text}</p>)}</footer>}
     </section>
   );
 }

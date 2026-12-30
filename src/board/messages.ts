@@ -3,16 +3,25 @@ import type { State } from '../core/states.ts';
 import type { FromView } from '../page/link.ts';
 
 const isText = (v: unknown, max = 2_000): v is string => typeof v === 'string' && v.length <= max;
+const isNumber = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 const isTextList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 5_000 && v.every((x) => isText(x));
 
 export function readMessage(data: any, code: string, state: State): FromView | null {
   if (typeof data !== 'object' || data === null || data.code !== code || data.state !== state) return null;
   switch (data.type) {
     case 'ready': return { type: 'ready', state };
-    case 'quiet': case 'worker': case 'alive': case 'escape': return { type: data.type };
+    case 'quiet': case 'worker': case 'alive': case 'escape': case 'touched': return { type: data.type };
     case 'held': return isTextList(data.notCopied) ? { type: 'held', notCopied: data.notCopied } : null;
     case 'blocked': return isText(data.what) && isText(data.why) ? { type: 'blocked', what: data.what, why: data.why } : null;
     case 'changed': return isText(data.request) && isTextList(data.fields) ? { type: 'changed', request: data.request, fields: data.fields } : null;
+    case 'seen': {
+      const s = data.seen;
+      return s && isTextList(s.lines) && isNumber(s.drawn) && isTextList(s.busy) && isNumber(s.wider) && isText(s.path) ? { type: 'seen', seen: { lines: s.lines, drawn: s.drawn, busy: s.busy, wider: s.wider, path: s.path } } : null;
+    }
+    case 'error': {
+      const e = data.error;
+      return e && ['uncaught', 'rejected', 'logged'].includes(e.how) && isText(e.name) && isText(e.text) ? { type: 'error', error: { how: e.how, name: e.name, text: e.text } } : null;
+    }
     case 'recorded': {
       const a = data.answer;
       const fine = a && isText(a.method, 20) && isText(a.url, 100_000) && URL.canParse(a.url) && typeof a.body === 'string' && Number.isInteger(a.status) && typeof a.statusText === 'string'

@@ -1,8 +1,8 @@
 // What was found on the page: its data requests, and the fields that Missing data can empty.
 import type { Recorded } from '../core/match.ts';
 import { isRead, requestName, whyOff } from '../core/requests.ts';
-import { changeAnswer } from '../core/states.ts';
-import type { Choices } from './session.ts';
+import { changeAnswer, type State } from '../core/states.ts';
+import type { Choices, View } from './session.ts';
 
 export interface Found { name: string; on: boolean; why: string | null }
 
@@ -28,4 +28,22 @@ export function findFields(answers: readonly Recorded[], choices: Choices): { fi
   const on = new Set(findRequests(answers, choices).filter((f) => f.on).map((f) => f.name));
   const fields = new Set(answers.filter((a) => on.has(requestName(a.method, a.url, a.body))).flatMap(fieldsOf));
   return [...fields].sort().map((field) => ({ field, emptied: !choices.skip.includes(field) }));
+}
+
+/** The values that a state changed. For the states without text changes: every value it could have changed. */
+export function findTexts(answers: readonly Recorded[], choices: Choices, state: State): string[] {
+  const on = new Set(findRequests(answers, choices).filter((f) => f.on).map((f) => f.name));
+  const texts = new Set<string>();
+  for (const a of answers) {
+    if (!a.text || !on.has(requestName(a.method, a.url, a.body))) continue;
+    try { for (const t of changeAnswer(state === 'missing' ? 'missing' : 'long', JSON.parse(a.text), state === 'missing' ? choices.skip : []).texts) texts.add(t.replace(/\s+/g, ' ').trim()); } catch { /* not data */ }
+  }
+  return [...texts].filter((t) => t.length > 1);
+}
+
+/** What a view asked for while it loaded, that Original never asked for. It was not sent, so part of the view may look wrong. */
+export function askedForMore(views: ReadonlyMap<State, Pick<View, 'blocked'>>, state: State): string[] {
+  if (state === 'original') return [];
+  const inOriginal = new Set(views.get('original')?.blocked.map((b) => b.what));
+  return (views.get(state)?.blocked ?? []).filter((b) => b.early && b.why === 'It may change data' && !inOriginal.has(b.what)).map((b) => b.what);
 }

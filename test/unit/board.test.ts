@@ -2,7 +2,7 @@
 import { expect, test } from 'vitest';
 import type { State } from '../../src/core/states.ts';
 import type { Recorded } from '../../src/core/match.ts';
-import { findFields, findRequests } from '../../src/board/found.ts';
+import { findFields, findRequests, findTexts } from '../../src/board/found.ts';
 import { noteFor } from '../../src/board/text.ts';
 
 const answer = (method: string, path: string, data: unknown, more: Partial<Recorded> = {}): Recorded => ({ method, url: `http://localhost:3000${path}`, body: null, status: 200, statusText: 'OK', headers: [], text: data === null ? null : JSON.stringify(data), ...more }) as Recorded;
@@ -24,10 +24,17 @@ test('fields: only from requests that are on, and a field that was switched off 
   expect(findFields(answers, { requests: { 'GET /api/people': false }, skip: [] })).toEqual([]);
 });
 
+test('texts: the values that a state changed', () => {
+  const answers = [answer('GET', '/api/people', people), answer('GET', '/api/me', { name: 'Someone Else' })];
+  expect(findTexts(answers, none, 'missing')).toEqual(['Jon Vale', 'New Bridge']);
+  expect(findTexts(answers, { requests: {}, skip: ['people[].name'] }, 'missing')).toEqual(['New Bridge']);
+  expect(findTexts(answers, none, 'error')).toEqual(['Mira Sol', 'Old Harbour', 'Jon Vale', 'New Bridge']);
+});
+
 test('a view says the most important thing only', () => {
   const view = (state: State, more: object = {}) => ({ state, ready: true, quiet: true, gone: false, released: false, blocked: [], changed: new Map([['GET /api/people', ['people[].name']]]), ...more });
-  const say = (state: State, more: object = {}, session: object = {}, original: object = {}) => noteFor({ open: null, isProtected: true, without: [], views: new Map([['original', view('original', original)], [state, view(state, state === 'original' ? { ...original, ...more } : more)]]), ...session } as any, state)?.text ?? null;
-  const save = (what: string, early: boolean) => ({ what, why: 'It may change data', early });
+  const say = (state: State, more: object = {}, session: object = {}, original: object = {}) => noteFor({ open: null, isProtected: true, isTrying: () => false, without: [], views: new Map([['original', view('original', original)], [state, view(state, state === 'original' ? { ...original, ...more } : more)]]), ...session } as any, state)?.text ?? null;
+  const save = (what: string, early: boolean, byUser = !early) => ({ what, why: 'It may change data', early, byUser });
   expect(say('long')).toBe(null);
   expect(say('original', {}, { open: 'original', isProtected: false })).toBe('One moment. Saving is not blocked yet.');
   expect(say('long', { blocked: [save('POST /a', false), save('POST /b', false)] })).toBe('Not sent: POST /b');
@@ -39,5 +46,8 @@ test('a view says the most important thing only', () => {
   expect(say('missing', {}, { without: ['missing'] })).toBe('Left out, because it froze the board.');
   // A page that asks for something new while it loads may look wrong. What Original asks too is normal.
   expect(say('empty', { blocked: [save('POST /api/search', true)] })).toBe('This view asked for something new, so part of it may look wrong.');
-  expect(say('empty', { blocked: [save('POST /api/seen', true)] }, {}, { blocked: [save('POST /api/seen', true)] })).toBe('Not sent: POST /api/seen');
+  expect(say('empty', { blocked: [save('POST /api/seen', true)] }, {}, { blocked: [save('POST /api/seen', true)] })).toBe(null);
+  // Small reports that a page sends by itself are not worth a line, but what the user saves is.
+  expect(say('long', { blocked: [save('POST /a', false), save('POST /log', false, false)] })).toBe('Not sent: POST /a');
+  expect(say('error', {}, { isTrying: () => true })).toBe('Still trying…');
 });

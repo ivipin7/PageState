@@ -1,0 +1,54 @@
+// Problems that the board has to point out, each on a page that really has it.
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
+import { startServer, type TestServer } from '../apps/server.ts';
+import { WARNING_APPS } from '../apps/warnings.ts';
+import { clickIn, forgetChoices, openBoard, says, startBrowser, warnings, type Browser } from './harness.ts';
+
+let b: Browser, server: TestServer;
+beforeAll(async () => { [b, server] = await Promise.all([startBrowser(), startServer(WARNING_APPS)]); });
+afterAll(async () => { await b?.close(); await server?.close(); });
+afterEach(() => b.closeTabs());
+beforeEach(() => forgetChoices(b));
+const open = (path: string) => openBoard(b, server.origin + path);
+
+test('a crash is named, on the small view and at full size, and goes away when the page is repaired', async () => {
+  const board = await open('/crash'), { page } = board;
+  expect(await warnings(board)).toEqual({ missing: ["Crashed: Cannot read properties of null (reading 'toUpperCase')"], error: ['Looks the same as Empty'] });
+  expect(await page.locator('#status').innerText()).toBe('2 things to look at');
+  expect(await page.locator('#card-missing .warning').innerText()).toContain('Crashed: Cannot read properties of null');
+  // The words and the button next to them never cover each other.
+  for (const width of [1500, 1000, 360]) {
+    await page.setViewportSize({ width, height: 800 }); await page.waitForTimeout(150);
+    expect(await page.evaluate(() => { const [a, b] = ['#fields-anchor > button', '#card-missing .warning'].map((s) => document.querySelector(s)!.getBoundingClientRect()); return a.right <= b.left && b.width > 100; }), `${width} wide`).toBe(true);
+  }
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await page.click('#open-missing');
+  await says(page, 'Most of the page is gone.');
+  expect(await page.locator('.tabs .dot').count()).toBe(2);
+  // The board follows the page: this is what a live code update does.
+  await board.view('missing').evaluate(() => { document.querySelector('#root')!.innerHTML = '<h1>Orders</h1><ul><li>Blue ceramic mug from ERODE</li><li>no title from NO CITY</li><li>Linen notebook from KARUR</li></ul>'; });
+  await page.locator('.warnings').waitFor({ state: 'detached', timeout: 4_000 });
+  await page.click('#back');
+  expect(await page.locator('#status').innerText()).toBe('1 thing to look at');
+});
+
+test('an error screen inside a page with a big menu', async () => {
+  const board = await open('/boundary');
+  expect(await warnings(board)).toMatchObject({ missing: ["An error screen replaced part of the page: Cannot read properties of null (reading 'toUpperCase')"] });
+});
+
+test('a spinner that never stops, text that is too wide, and the word null', async () => {
+  const board = await open('/careless'), found = await warnings(board);
+  expect(found).toEqual({ error: ['Still shows a loading animation, like Slow'], long: [expect.stringMatching(/^Wider than the screen by \d+ pixels$/)], missing: ['Shows the word “null”'] });
+});
+
+test('a page that is sent away, but not one where the user walked away', async () => {
+  const board = await open('/strict'), { page } = board;
+  expect(await warnings(board)).toEqual({ error: ['Sent to another page: /login'] });
+  await page.click('#open-original'); await clickIn(board, 'original', '#first');
+  await board.view('original').waitForFunction(() => location.pathname === '/orders/1');
+  await page.click('#tab-long'); await clickIn(board, 'long', '#first');
+  await board.view('long').waitForFunction(() => location.pathname === '/orders/1');
+  await page.waitForTimeout(1_500);
+  expect(await warnings(board)).toEqual({ error: ['Sent to another page: /login'] });
+});

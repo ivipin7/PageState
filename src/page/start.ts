@@ -4,7 +4,7 @@ import { Engine } from './engine.ts';
 import { isolate, MARK } from './isolate.ts';
 import { readName, writeName, type FromBoard, type FromView } from './link.ts';
 import { installNetwork } from './network.ts';
-import { whenQuiet } from './watch.ts';
+import { watchPage } from './watch.ts';
 
 declare const EXTENSION_ORIGIN: string; // filled in by build.mjs
 
@@ -55,5 +55,5 @@ function run(state: State, code: string, wasPrivate: boolean) {
 
   tell({ type: 'ready', state });
   setInterval(() => tell({ type: 'alive' }), 1000);
-  void whenQuiet(engine).then(() => tell({ type: 'quiet' }));
+  watchPage(engine, tell);
 }

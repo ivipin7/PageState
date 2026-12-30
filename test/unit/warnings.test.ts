@@ -1,0 +1,112 @@
+import { expect, test } from 'vitest';
+import type { State } from '../../src/core/states.ts';
+import { findWarnings, isStillTrying, shared, type Look, type Looks, type PageError, type Seen } from '../../src/core/warnings.ts';
+
+const MENU = ['Tea shop', 'Home', 'Orders', 'Customers', 'Settings', 'Help', 'Sign out'];
+const ROWS = [['Meera Nair', 'Kochi', '₹640', 'Sent'], ['Daniel Costa', 'Lisbon', '₹480', 'Sent'], ['Aiko Tanaka', 'Osaka', '₹1850', 'Sent'], ['Farid Haddad', 'Amman', '₹320', 'Sent']];
+const TEXTS = ROWS.flatMap((r) => r.slice(0, 2));
+const look = (lines: string[], more: Partial<Seen> & { errors?: PageError[]; changed?: boolean } = {}): Look => ({ seen: { lines, drawn: 6, busy: [], wider: 0, path: '/orders', ...more }, errors: more.errors ?? [], changed: more.changed ?? true });
+const original = look([...MENU, 'Your orders', '4 orders', ...ROWS.flat()], { changed: false });
+const slow = look([...MENU, 'Your orders', 'Loading orders…']);
+const empty = look([...MENU, 'Your orders', '0 orders', 'You have no orders yet']);
+const judge = (state: State, view: Look, others: Looks = {}, texts = TEXTS) => findWarnings(state, { original, slow, empty, ...others, [state]: view }, () => texts).map((w) => `${w.kind}: ${w.text}`);
+const mistake = (how: PageError['how'], name = 'TypeError', text = "Cannot read properties of null (reading 'split')"): PageError => ({ how, name, text });
+const HALF = ['Daniel Costa', 'Lisbon', 'Farid Haddad', 'Amman']; // what Missing data empties
+
+test('pages that are made well get no warning', () => {
+  expect(judge('empty', empty)).toEqual([]);
+  expect(judge('slow', slow)).toEqual([]);
+  expect(judge('error', look([...MENU, 'Your orders', 'Your orders did not load. Try again.']))).toEqual([]);
+  expect(judge('error', look([...MENU, 'Your orders', 'Your orders did not load. Try again.']), { empty: look([...MENU, 'Your orders'], { changed: false }) })).toEqual([]);
+  expect(judge('long', look([...MENU, 'Your orders', '4 orders', ...ROWS.flatMap(([a, b, c, d]) => [`${a} ${a} ${a}`, `${b} ${b} ${b}`, c, d])]))).toEqual([]);
+  expect(judge('missing', look([...MENU, 'Your orders', '4 orders', ...ROWS.flatMap(([a, b, c, d], i) => (i % 2 ? ['No name', c, d] : [a, b, c, d]))]), {}, HALF)).toEqual([]);
+  // Many zeros next to a clear message are not the same as an empty page.
+  const zeros = ['0', '0', '0', '0', '0', '0', '0', '0'];
+  expect(judge('error', look([...MENU, ...zeros, 'Something went wrong']), { empty: look([...MENU, ...zeros, 'No orders']) })).toEqual([]);
+  // A sentence that Slow and Empty share is normal for a page without data.
+  expect(judge('error', look([...MENU, 'Select an order', 'Your orders did not load. Try again.']), { slow: look([...MENU, 'Select an order']), empty: look([...MENU, 'Select an order']) })).toEqual([]);
+  expect(judge('empty', look([...MENU, 'Select an order']), { slow: look([...MENU, 'Select an order']) })).toEqual([]);
+});
+
+test('nothing is said before Original is known, or when nothing was changed', () => {
+  expect(findWarnings('error', { error: look([]) }, () => [])).toEqual([]);
+  expect(judge('error', look([], { changed: false }))).toEqual([]);
+  expect(findWarnings('original', { original: look([], { drawn: 0 }) }, () => [])).toEqual([]);
+});
+
+test('crashed: an error, and text that should have stayed is gone', () => {
+  expect(judge('missing', look(['Tea shop'], { errors: [mistake('uncaught')] }), {}, HALF)).toEqual(["crashed: Crashed: Cannot read properties of null (reading 'split')"]);
+  // Vue in development: a rejected promise, and the page never stops loading.
+  expect(judge('missing', look(slow.seen.lines, { errors: [mistake('rejected')] }), {}, HALF)[0]).toMatch(/^crashed/);
+  // The big menu is still there, but every row is gone.
+  expect(judge('missing', look([...MENU, 'Your orders'], { errors: [mistake('uncaught')] }), {}, HALF)[0]).toMatch(/^crashed/);
+  expect(judge('empty', look([], { drawn: 0, errors: [mistake('uncaught', 'Error', 'No first order')] }))).toEqual(['crashed: Crashed: No first order']);
+  // Without an error it is not a crash.
+  expect(judge('missing', look([...MENU, 'Your orders']), {}, HALF)).toEqual([]);
+  // Original logs the same error, so this state did not cause it.
+  expect(judge('missing', look(['Tea shop'], { errors: [mistake('uncaught')] }), { original: { ...original, errors: [mistake('uncaught')] } }, HALF)).toEqual([]);
+});
+
+test('an error screen is not called a crash', () => {
+  expect(judge('missing', look(['Something went wrong', 'Reload the page'], { errors: [mistake('logged')] }), {}, HALF)).toEqual(["replaced: An error screen replaced the page: Cannot read properties of null (reading 'split')"]);
+  const big = [...MENU, ...'abcdefghijklmnop'.split('').map((x) => `Menu item ${x}`)], around = (o: Look) => ({ ...o, seen: { ...o.seen, lines: [...big, ...o.seen.lines] } });
+  expect(judge('missing', look([...big, 'Something went wrong here'], { errors: [mistake('logged')] }), { original: around(original), slow: around(slow) }, HALF)[0]).toMatch(/^replaced: An error screen replaced part of the page/);
+});
+
+test('an error that leaves the page in place is only named', () => {
+  expect(judge('missing', look(original.seen.lines, { errors: [mistake('uncaught')] }), {}, HALF)).toEqual(["error: An error happened: Cannot read properties of null (reading 'split')"]);
+  // A good page also logs a failed request.
+  const failed = mistake('logged', 'AxiosError', 'Request failed with status code 500'), offline = mistake('rejected', 'TypeError', 'Failed to fetch');
+  expect(judge('error', look([...MENU, 'Your orders did not load. Try again.'], { errors: [failed, offline] }))).toEqual([]);
+  expect(judge('error', look([...MENU, 'Your orders did not load. Try again.'], { errors: [mistake('uncaught', 'Error', 'Hydration failed because the server rendered text didn’t match')] }))).toEqual([]);
+});
+
+test('server error that looks like another state', () => {
+  expect(judge('error', look(slow.seen.lines))).toEqual(['same: Looks the same as Slow']);
+  expect(judge('error', look(empty.seen.lines))).toEqual(['same: Looks the same as Empty']);
+  expect(judge('error', look(original.seen.lines))).toEqual(['no-effect: Looks the same as Original']);
+  // No words of their own: compare what is drawn.
+  const wordless = { slow: look(MENU, { drawn: 7 }), empty: look([...MENU, 'No orders']) };
+  expect(judge('error', look(MENU, { drawn: 7 }), wordless)).toEqual(['same: Looks the same as Slow']);
+  expect(judge('error', look(MENU, { drawn: 0 }), { ...wordless, slow: look(MENU, { drawn: 9 }) })).toEqual([]);
+});
+
+test('one part of the page that belongs to another state', () => {
+  // A small dashboard: one card says that it failed, the other one does not.
+  const cards = { slow: look([...MENU, 'Loading orders…', 'Loading tags…']), empty: look([...MENU, 'No orders added', 'No tags found']) };
+  expect(judge('error', look([...MENU, 'The tags did not load. Please try again.', 'No orders added']), cards)).toEqual(['says-empty: Says “No orders added”, like Empty']);
+  expect(judge('error', look([...MENU, 'The orders did not load. Please try again.', 'Loading tags…']), cards)).toEqual(['waiting: Still says “Loading tags…”, like Slow']);
+  expect(judge('empty', look([...MENU, 'No orders added', 'Loading tags…']), cards)).toEqual(['waiting: Still says “Loading tags…”, like Slow']);
+  // A spinner without words.
+  const spin = { slow: look(MENU, { busy: ['pulse', 'spin'] }), original: { ...original, seen: { ...original.seen, busy: ['pulse'] } } };
+  expect(judge('error', look([...MENU, 'The orders did not load. Please try again.'], { busy: ['pulse', 'spin'] }), spin)).toEqual(['waiting: Still shows a loading animation, like Slow']);
+  expect(judge('error', look([...MENU, 'The orders did not load. Please try again.'], { busy: ['pulse'] }), spin)).toEqual([]);
+});
+
+test('blank, sent away, too wide, and words from the code', () => {
+  expect(judge('slow', look([], { drawn: 0 }))).toEqual(['blank: Blank page']);
+  expect(judge('slow', look([], { drawn: 1 }))).toEqual([]); // a spinner
+  expect(judge('error', look(['Sign in'], { path: '/login' }))).toEqual(['moved: Sent to another page: /login']);
+  expect(judge('long', look(original.seen.lines, { wider: 240 }))).toEqual(['wide: Wider than the screen by 240 pixels']);
+  expect(judge('long', look(original.seen.lines, { wider: 15 }))).toEqual([]); // only a scrollbar
+  expect(judge('long', look(original.seen.lines, { wider: 240 }), { original: { ...original, seen: { ...original.seen, wider: 300 } } })).toEqual([]);
+  const row = (text: string) => judge('missing', look([...original.seen.lines, text]), {}, HALF);
+  expect(row('Hello null')).toEqual(['code-word: Shows the word “null”']);
+  expect(row('₹NaN')).toEqual(['code-word: Shows the word “NaN”']);
+  expect(row('Nullarbor annulled undefinedly')).toEqual([]);
+});
+
+test('shared words', () => {
+  expect(shared(['Loading orders'], ['loading ORDERS'])).toBe(1);
+  expect(shared(['0', '0', '0'], ['0'])).toBeCloseTo(1 / 3);
+  expect(shared([], ['No orders'])).toBe(0);
+  expect(shared(['தேநீர் கடை'], ['தேநீர் கடை'])).toBe(1);
+});
+
+test('an app that tries again has not given up', () => {
+  // React Query waits 1, 2 and 4 seconds.
+  expect(isStillTrying([0], 100)).toBe(false);
+  expect(isStillTrying([0, 1000], 2900)).toBe(true);
+  expect(isStillTrying([0, 1000, 3000], 6900)).toBe(true);
+  expect(isStillTrying([0, 1000, 3000, 7000], 17_600)).toBe(false);
+});
