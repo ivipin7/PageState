@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { changeAnswer, LONG_WORD } from '../../src/core/states.ts';
+import { changeAnswer, holdsPageData, LONG_WORD } from '../../src/core/states.ts';
 import { isReadable } from '../../src/core/fields.ts';
 
 const orders = { data: [
@@ -46,4 +46,16 @@ test.each([
   ['id', 'abc', false], ['userId', 'abc', false], ['user_id', 'abc', false], ['__typename', 'Order', false], ['status', 'paid', false],
   ['link', 'https://a.b/c', false], ['photo', '/img/a.png', false], ['mail', 'mailto:a@b.c', false], ['when', '2026-12-30T10:00:00Z', false], ['when', '30/12/2026', false],
   ['paint', '#ff00aa', false], ['ref', 'ORD-1042', false], ['currency', 'INR', false], ['step', 'IN_PROGRESS', false], ['slot', 'morning', false], ['step', 'in_progress', false], ['shift', 'half-day', false], ['mode', 'darkBlue', false], ['slot', 'every morning', true], ['city', 'chennai', false], ['count', 3, false], ['note', '', false], ['note', '---', false],
+  // Text that starts with a label is still text.
+  ['title', 'Note: call the customer', true], ['title', 'Error: printer is empty', true], ['link', 'urn:isbn:x', false],
+  // Dates and times in words.
+  ['due', 'Jan 5, 2026', false], ['due', '5 January 2026', false], ['due', 'March 2026', false], ['due', 'Mon, 05 Jan 2026 10:00:00 GMT', false], ['due', 'Mon Jan 05 2026 10:00:00 GMT+0530 (India Standard Time)', false], ['due', 'Sept. 3rd', false], ['time', '10:30 AM', false], ['time', '9 pm', false],
+  ['title', 'May 5 people come', true], ['title', 'March sales', true], ['name', 'Mark 5', true], ['name', 'June Carter', true], ['name', 'Marcus 12', true],
+  // One of a few fixed values.
+  ['priority', 'High', false], ['userRole', 'Admin', false], ['order_state', 'Open', false], ['step', 'InProgress', false], ['priority', 'As soon as possible', true], ['estate', 'Greenfield', true], ['sealevel', 'Low', true], ['city', 'Erode', true], ['name', 'High', true],
 ])('readable: %s = %s is %s', (name, value, expected) => expect(isReadable(name, value)).toBe(expected));
+
+test.each([
+  ['{"ok":true}', false], ['{"status":"success","id":"a1"}', false], ['', false], [null, false], ['thanks', false], ['{"orders":[]}', false],
+  ['[{"id":1}]', true], ['{"data":{"title":"Blue mug"}}', true],
+])('an answer with something to show: %s is %s', (text, expected) => expect(holdsPageData(text)).toBe(expected));

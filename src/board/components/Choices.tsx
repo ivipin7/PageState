@@ -1,6 +1,7 @@
-// The two lists with switches: which requests to simulate, and which fields may be emptied.
+// The two lists with switches: which requests to simulate, and which fields may be changed.
 import type { ComponentChildren } from 'preact';
 import type { Found } from '../found.ts';
+import type { FieldState } from '../session.ts';
 
 function Switch({ label, note, on, change }: { label: string; note?: string | null; on: boolean; change: (on: boolean) => void }) {
   return (
@@ -31,11 +32,16 @@ export function RequestChoices({ found, choose }: { found: Found[]; choose: (nam
     </Popup>
   );
 }
-export function FieldChoices({ fields, choose }: { fields: { field: string; emptied: boolean }[]; choose: (field: string, emptied: boolean) => void }) {
+const FIELDS: Record<FieldState, { id: string; title: string; help: string }> = {
+  missing: { id: 'fields', title: 'Emptied fields', help: 'Switch a field off if it always has a value in real life.' },
+  long: { id: 'long-fields', title: 'Longer fields', help: 'Switch a field off if its text is never long in real life.' },
+};
+export function FieldChoices({ state, fields, choose }: { state: FieldState; fields: { field: string; on: boolean }[]; choose: (field: string, on: boolean) => void }) {
   if (!fields.length) return null;
+  const { id, title, help } = FIELDS[state];
   return (
-    <Popup id="fields" button={`Emptied fields (${fields.filter((f) => f.emptied).length})`} title="Emptied fields" help="Switch a field off if it always has a value in real life.">
-      {fields.map((f) => <Switch key={f.field} label={f.field} on={f.emptied} change={(v) => choose(f.field, v)} />)}
+    <Popup id={id} button={`${title} (${fields.filter((f) => f.on).length})`} title={title} help={help}>
+      {fields.map((f) => <Switch key={f.field} label={f.field} on={f.on} change={(v) => choose(f.field, v)} />)}
     </Popup>
   );
 }

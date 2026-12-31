@@ -86,6 +86,9 @@ test('one part of the page that belongs to another state', () => {
 test('blank, sent away, too wide, and words from the code', () => {
   expect(judge('slow', look([], { drawn: 0 }))).toEqual(['blank: Blank page']);
   expect(judge('slow', look([], { drawn: 1 }))).toEqual([]); // a spinner
+  // A short message is not a blank page, but a title with nothing under it nearly is.
+  for (const [state, words] of [['slow', 'Loading...'], ['empty', 'No orders'], ['error', 'Network error']] as const) expect(judge(state, look([words], { drawn: 0 }))).toEqual([]);
+  expect(judge('empty', look(['Tea shop'], { drawn: 0 }))).toEqual(['blank: Almost blank: only “Tea shop” is left']);
   expect(judge('error', look(['Sign in'], { path: '/login' }))).toEqual(['moved: Sent to another page: /login']);
   expect(judge('long', look(original.seen.lines, { wider: 240 }))).toEqual(['wide: Wider than the screen by 240 pixels']);
   expect(judge('long', look(original.seen.lines, { wider: 15 }))).toEqual([]); // only a scrollbar

@@ -1,5 +1,11 @@
 // Finds the recorded answer for a request.
-export interface Asked { method: string; url: string; body: string }
+export interface Asked {
+  method: string;
+  url: string;
+  body: string;
+  /** The page can never read the answer, as with fetch in no-cors mode. */
+  unreadable?: boolean;
+}
 export interface Recorded extends Asked {
   status: number;
   statusText: string;

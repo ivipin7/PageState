@@ -12,6 +12,6 @@ export function Actions({ session, state }: { session: Session; state: State }) 
   if (state === 'slow' && view?.ready) return view.released
     ? <button type="button" onClick={() => session.reload('slow')}>Make it slow again</button>
     : <button type="button" id="finish" onClick={() => session.letItFinish()}>Let it finish</button>;
-  if (state === 'missing' && view?.ready && (session.open === null || session.open === state)) return <FieldChoices fields={findFields(session.answers, session.choices)} choose={(f, v) => session.chooseField(f, v)} />;
+  if ((state === 'missing' || state === 'long') && view?.ready && (session.open === null || session.open === state)) return <FieldChoices state={state} fields={findFields(session.answers, session.choices, state)} choose={(f, v) => session.chooseField(state, f, v)} />;
   return null;
 }

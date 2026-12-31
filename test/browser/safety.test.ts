@@ -92,3 +92,23 @@ test('the extension cannot make network calls of its own', async () => {
   expect(JSON.parse(readFileSync('dist/manifest.json', 'utf8')).content_security_policy.extension_pages).toContain("connect-src 'none'");
   await page.close();
 });
+
+test('a worker cannot change the real database from any view', async () => {
+  const url = `${server.origin}/notes`, user = await openApp(b, url);
+  expect(await user.evaluate(() => (window as any).write('real'))).toBe('written');
+  const board = await openBoard(b, url);
+  for (const state of ['original', 'empty', 'long'] as const) for (const way of ['write', 'writeWithNewWorker']) expect(await board.view(state).evaluate((w) => (window as any)[w]('from the board'), way), `${state} ${way}`).toBe('no answer');
+  expect(await user.evaluate(() => (window as any).read())).toBe('real');
+  expect(await user.evaluate(() => (window as any).write('real again'))).toBe('written'); // the user's own tab still works
+  await board.page.close(); await user.close();
+});
+
+test('copies of a database are deleted later when the app was closed before the board', async () => {
+  const url = `${server.origin}/notes`, copies = (p: any) => p.evaluate(async () => (await indexedDB.databases()).filter((d) => d.name!.startsWith('pagestates-copy:')).length);
+  const user = await openApp(b, url), board = await openBoard(b, url);
+  expect(await copies(user)).toBeGreaterThan(0);
+  await user.close(); await board.page.close(); await sleep(600);
+  const again = await openApp(b, url);
+  await expect.poll(() => copies(again), { timeout: 5_000 }).toBe(0);
+  await again.close();
+});

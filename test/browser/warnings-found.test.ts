@@ -52,3 +52,15 @@ test('a page that is sent away, but not one where the user walked away', async (
   await page.waitForTimeout(1_500);
   expect(await warnings(board)).toEqual({ error: ['Sent to another page: /login'] });
 });
+
+test('reports that a page sends by itself do not hide what is wrong', async () => {
+  const board = await open('/reports');
+  expect(await warnings(board)).toEqual({ missing: ["Crashed: Cannot read properties of null (reading 'toUpperCase')"], error: ['Looks the same as Empty'] });
+  expect(await board.page.getByText('This view asked for something new').count()).toBe(0);
+});
+
+test('a view that got no real answer is not judged, but Server error still is', async () => {
+  const board = await open('/different');
+  expect(await warnings(board)).toEqual({ error: ['Looks the same as Slow'] });
+  await says(board.page, 'This view asked for something new, so part of it may look wrong.');
+});

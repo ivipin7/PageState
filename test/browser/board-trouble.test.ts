@@ -62,3 +62,11 @@ test('after a freeze, a new board finds the view that froze and leaves it out', 
   expect(await text(page.frames().find((f) => f.name().startsWith('pagestates:long:'))!)).toContain('Blue ceramic mug Blue ceramic mug');
   expect(await user.evaluate(() => 1 + 1)).toBe(2); // the user's own tab never stopped
 }, 110_000);
+
+test('a page that needs more than ten seconds the first time', async () => {
+  const board = await openBoard(b, `${server.origin}/late`, null);
+  await says(board.page, 'Your app needs a while to answer. Still waiting…');
+  await board.until('done');
+  expect(await text(board.view('original'))).toContain('Walnut desk lamp from Salem');
+  expect(await text(board.view('empty'))).toContain('No orders yet');
+});

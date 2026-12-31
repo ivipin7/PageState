@@ -12,7 +12,7 @@ export function readMessage(data: any, code: string, state: State): FromView | n
     case 'ready': return { type: 'ready', state };
     case 'quiet': case 'worker': case 'alive': case 'escape': case 'touched': return { type: data.type };
     case 'held': return isTextList(data.notCopied) ? { type: 'held', notCopied: data.notCopied } : null;
-    case 'blocked': return isText(data.what) && isText(data.why) ? { type: 'blocked', what: data.what, why: data.why } : null;
+    case 'blocked': return isText(data.what) && isText(data.why) ? { type: 'blocked', what: data.what, why: data.why, missed: data.missed === true } : null;
     case 'changed': return isText(data.request) && isTextList(data.fields) ? { type: 'changed', request: data.request, fields: data.fields } : null;
     case 'seen': {
       const s = data.seen;

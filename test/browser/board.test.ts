@@ -37,7 +37,8 @@ test('a small view opens at full size, can be used there, and still saves nothin
   }
   expect(server.writes).toEqual([]);
   // At the small size, a click opens the view and never reaches the page.
-  await clickIn(board, 'missing', '#save', { isOpen: false }); await sleep(300);
+  // The browser needs a moment to notice what is under the mouse now. A person is never this fast.
+  await sleep(300); await clickIn(board, 'missing', '#save', { isOpen: false }); await sleep(300);
   expect(await page.locator('#tab-missing').getAttribute('aria-selected')).toBe('true');
   expect(await board.blocked('missing')).toEqual([]);
 });

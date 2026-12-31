@@ -4,6 +4,7 @@ import { STATES, type State } from '../core/states.ts';
 import { findWarnings, isStillTrying, type Looks, type PageError, type Seen, type Warning } from '../core/warnings.ts';
 import { TAG, writeName, type FromBoard, type FromView } from '../page/link.ts';
 import type { Login, LoginAfterLoad } from '../page/prepare.ts';
+import { noteCopies } from '../copies.ts';
 import { areOn, turnOff, turnOffAll, turnOn } from '../rules.ts';
 import { addScripts } from '../scripts.ts';
 import { askedForMore, findTexts } from './found.ts';
@@ -19,7 +20,7 @@ export interface View {
   gone: boolean;
   /** The slow view received its data. */
   released: boolean;
-  blocked: { what: string; why: string; early: boolean; byUser: boolean }[];
+  blocked: { what: string; why: string; missed: boolean; early: boolean; byUser: boolean }[];
   changed: Map<string, string[]>;
   /** What a person can see, or null until the page is quiet. */
   seen: Seen | null;
@@ -31,7 +32,10 @@ export interface View {
   readyAt: number;
 }
 export type Phase = 'starting' | 'loading' | 'protecting' | 'simulating' | 'done' | 'stopped';
-export interface Choices { requests: Record<string, boolean>; skip: string[] }
+/** `skip` are the fields that Missing data leaves alone, and `keepShort` the ones that Long text leaves alone. */
+export interface Choices { requests: Record<string, boolean>; skip: string[]; keepShort: string[] }
+export type FieldState = 'missing' | 'long';
+export const skippedIn = (choices: Choices, state: State): string[] => (state === 'missing' ? choices.skip : state === 'long' ? choices.keepShort : []);
 export interface Options {
   address: string;
   userTab: number | null;
@@ -42,6 +46,7 @@ export interface Options {
 
 const MAX_RECORDING = 50 * 1024 * 1024;
 const FROZEN_AFTER = 5_000;
+const LONGEST_LOAD = 60_000; // some development servers build a page only when it is asked for
 const PATIENCE = 15_000; // for an app that tries a failed request again and again
 const SIMULATED = STATES.filter((s) => s !== 'original');
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
@@ -56,7 +61,7 @@ export class Session {
   phase: Phase = 'starting';
   problem = '';
   usesWorker = false;
-  choices: Choices = { requests: {}, skip: [] };
+  choices: Choices = { requests: {}, skip: [], keepShort: [] };
   /** The view that is open at full size. */
   open: State | null = null;
   /** The views stopped answering. They share one process, so one endless loop stops all of them. */
@@ -68,6 +73,8 @@ export class Session {
   warnings = new Map<State, Warning[]>();
   /** The server no longer accepts the login that this board uses. */
   loginRanOut = false;
+  /** The app needs more than a few seconds to answer. */
+  takesLong = false;
   private size = 0;
   private boardTab = 0;
   private safety: number[] = [];
@@ -89,6 +96,7 @@ export class Session {
   get isProtected() { return this.safety.length > 0; }
 
   async start(): Promise<void> {
+    const patience = this.sayWhenItTakesLong();
     try {
       this.boardTab = (await chrome.tabs.getCurrent())!.id!;
       await turnOffAll(this.boardTab);
@@ -100,16 +108,20 @@ export class Session {
       await this.copyLogin();
       if (this.usesWorker) await turnOn(['worker-logout'], this.boardTab, this.site.hostname);
       await this.load();
-    } catch (e) { this.stop(words(e)); }
+    } catch (e) { this.stop(words(e)); } finally { clearTimeout(patience); }
   }
 
   async reloadAll(): Promise<void> {
     if (!this.canReload) return;
     // The reverse first: no view may be left when the save rule goes off.
     for (const v of this.views.values()) v.frame.remove();
-    this.views.clear(); this.warnings.clear(); this.answers.length = 0; this.size = 0; this.problem = ''; this.loginRanOut = false;
-    try { await turnOff(this.safety); this.safety = []; await this.copyLogin(); await this.load(); } catch (e) { this.stop(words(e)); }
+    this.views.clear(); this.warnings.clear(); this.answers.length = 0; this.size = 0; this.problem = ''; this.loginRanOut = false; this.takesLong = false;
+    this.go('starting'); // so that it cannot be started twice
+    const patience = this.sayWhenItTakesLong();
+    try { await turnOff(this.safety); this.safety = []; await this.copyLogin(); await this.load(); } catch (e) { this.stop(words(e)); } finally { clearTimeout(patience); }
   }
+
+  private sayWhenItTakesLong() { return setTimeout(() => { this.takesLong = true; this.changedNow(); }, 8_000); }
 
   /** Loads one view again. The other views and the recording stay. */
   reload(state: State) {
@@ -135,13 +147,14 @@ export class Session {
   private get key() { return `choices ${this.site.origin}`; }
   private async readChoices() {
     const kept = (await chrome.storage.local.get(this.key))[this.key] as Partial<Choices> | undefined;
-    this.choices = { requests: { ...kept?.requests }, skip: [...(kept?.skip ?? [])] };
+    this.choices = { requests: { ...kept?.requests }, skip: [...(kept?.skip ?? [])], keepShort: [...(kept?.keepShort ?? [])] };
   }
   private keepChoices() { void chrome.storage.local.set({ [this.key]: this.choices }); this.changedNow(); }
   chooseRequest(name: string, on: boolean) { this.choices.requests[name] = on; this.keepChoices(); this.again(SIMULATED); }
-  chooseField(field: string, emptied: boolean) {
-    this.choices.skip = emptied ? this.choices.skip.filter((f) => f !== field) : [...new Set([...this.choices.skip, field])];
-    this.keepChoices(); this.again(['missing']);
+  chooseField(state: FieldState, field: string, on: boolean) {
+    const others = skippedIn(this.choices, state).filter((f) => f !== field);
+    this.choices[state === 'missing' ? 'skip' : 'keepShort'] = on ? others : [...others, field];
+    this.keepChoices(); this.again([state]);
   }
   private dirty = new Set<State>();
   private timer = 0;
@@ -158,12 +171,14 @@ export class Session {
     // 2. Original loads like a normal refresh. It cannot be clicked yet.
     this.go('loading');
     this.suspect = this.options.oneByOne ? 'original' : null;
-    const ready = this.next('original', 'ready', 10_000), quiet = this.next('original', 'quiet', 10_000);
+    // An app that is not running is noticed at once, because the browser then shows its own error page.
+    const ready = this.next('original', 'ready', LONGEST_LOAD), quiet = this.next('original', 'quiet', LONGEST_LOAD + 10_000);
     this.create('original');
     if (!(await ready)) return this.stop(`${this.site.host} did not answer. Is your app running?`);
-    await quiet;
+    await Promise.race([quiet, wait(10_000)]); // counted from the moment the page arrived
     // 3. New writes wait, and Original gets private storage.
     this.go('protecting');
+    await noteCopies(this.site.origin); // before the first copy is made
     const held = this.next('original', 'held', 15_000);
     this.send('original', { type: 'hold' });
     if (!(await held)) return this.stop('Your page did not answer in time, so PageStates stopped before simulating anything.');
@@ -264,10 +279,11 @@ export class Session {
   }
   private judge() {
     const looks: Looks = {};
-    for (const [state, v] of this.views) if (v.quiet && !v.gone && v.seen && !this.isTrying(state)) looks[state] = { seen: v.seen, errors: v.errors, changed: [...v.changed.values()].some((fields) => fields.length) || (v.changed.size > 0 && (state === 'slow' || state === 'error')) };
+    // A view that got no answer to something new may be broken because of PageStates, not because of the app.
+    // So it gets no warning, and no other view is compared with it.
+    for (const [state, v] of this.views) if (v.quiet && !v.gone && v.seen && !this.isTrying(state)) looks[state] = { seen: v.seen, errors: v.errors, changed: !askedForMore(this.views, state).length && ([...v.changed.values()].some((fields) => fields.length) || (v.changed.size > 0 && (state === 'slow' || state === 'error'))) };
     for (const state of SIMULATED) {
-      // A view that got no answer to something new may be broken because of PageStates, not because of the app.
-      const judge = () => (askedForMore(this.views, state).length ? [] : findWarnings(state, looks, () => findTexts(this.answers, this.choices, state)));
+      const judge = () => findWarnings(state, looks, () => findTexts(this.answers, this.choices, state));
       let found = judge();
       // The page came back after a crash, for example because the code was repaired. Its old errors say nothing now.
       if (looks[state] && !found.some(isCrash) && this.warnings.get(state)?.some(isCrash)) { this.views.get(state)!.errors.length = 0; found = judge(); }
@@ -294,14 +310,14 @@ export class Session {
     if (m.type === 'ready') {
       this.timesReady.set(view, (this.timesReady.get(view) ?? 0) + 1);
       view.ready = true; view.gone = false; view.quiet = false; view.released = false; view.blocked = []; view.changed.clear(); view.errors = []; view.tries.clear(); view.readyAt = performance.now();
-      if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: view.state === 'missing' ? this.choices.skip : [] });
+      if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: skippedIn(this.choices, view.state) });
     }
     else if (m.type === 'quiet') view.quiet = true;
     else if (m.type === 'seen') { this.look(view, m.seen, !view.quiet); }
     else if (m.type === 'error') view.errors.push(m.error);
     else if (m.type === 'touched') view.touched = true;
     else if (m.type === 'worker') void this.sawWorker();
-    else if (m.type === 'blocked') view.blocked.push({ what: m.what, why: m.why, early: !view.quiet, byUser: view.touched && !view.blocked.some((b) => b.what === m.what && !b.byUser) });
+    else if (m.type === 'blocked') view.blocked.push({ what: m.what, why: m.why, missed: m.missed === true, early: !view.quiet, byUser: view.touched && !view.blocked.some((b) => b.what === m.what && !b.byUser) });
     else if (m.type === 'changed') { view.changed.set(m.request, m.fields); if (view.state === 'error') view.tries.set(m.request, [...(view.tries.get(m.request) ?? []), performance.now()]); }
     else if (m.type === 'recorded') this.keep(m.answer, view.state);
     for (const w of [...this.waiting]) if (w.state === view.state && w.type === m.type) { this.waiting.splice(this.waiting.indexOf(w), 1); w.done(m); }
@@ -353,9 +369,11 @@ export class Session {
       };
       chrome.runtime.onMessage.addListener(hear);
     });
+    // The login is copied before the page has loaded. When it has loaded and nothing came, nothing will.
+    const loaded = new Promise<void>((ok) => frame.addEventListener('load', () => setTimeout(ok, 1_000)));
     frame.src = this.options.address;
     document.body.append(frame);
-    await Promise.race([ready, wait(5_000)]);
+    await Promise.race([ready, loaded, wait(LONGEST_LOAD)]);
     frame.remove();
   }
   /** A login that was renewed while Original loaded goes back to the user's tab, or that tab would be signed out later. */

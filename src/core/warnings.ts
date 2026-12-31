@@ -124,11 +124,12 @@ export function findWarnings(state: State, looks: Looks, texts: () => readonly s
     const stay = errors.length ? shouldStay(state, looks, texts()) : null;
     const allLost = !!stay && lostHalf(stay.all, seen, 1), partLost = !!stay && lostHalf(stay.fromData, seen, 2);
     const first = errors.find((e) => e.how !== 'logged') ?? errors[0];
-    const isBlank = words(seen.lines).length <= 2 && seen.drawn === 0 && !seen.busy.length && words(normal.lines).length >= 5;
+    // Words that Original does not have, such as "Loading...", are a message and not a blank page.
+    const left = words(seen.lines).length, isBlank = left <= 2 && !words(without(seen.lines, normal.lines)).length && seen.drawn === 0 && !seen.busy.length && words(normal.lines).length >= 5;
     if (allLost || partLost) {
       if (first.how === 'logged' && words(own).length > 1) add('replaced', `An error screen replaced ${allLost ? 'the page' : 'part of the page'}: ${first.text}`, 'Check that this is the screen you want people to see.');
       else add('crashed', `Crashed: ${first.text}`, allLost ? 'Most of the page is gone.' : 'Part of the page is gone.');
-    } else if (isBlank) add('blank', 'Blank page', 'Original shows text here, and this view shows nothing.');
+    } else if (isBlank) add('blank', left ? `Almost blank: only ${quote(seen.lines.join(' '))} is left` : 'Blank page', 'Original shows more here.');
     else if (state === 'error' && shared(seen.lines, normal.lines) >= EQUAL) add('no-effect', 'Looks the same as Original', 'These requests may not affect what this page shows.');
     else if (state === 'error') {
       const same = (['slow', 'empty'] as const).filter((s) => sameAs(view, looks[s], original));

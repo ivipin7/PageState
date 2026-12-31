@@ -87,9 +87,12 @@ main { --view: max(300px, (100dvh - 250px) * .8); display: grid; grid-template-c
 .popup { position: relative; }
 #requests-anchor > button { anchor-name: --requests; }
 #fields-anchor > button { anchor-name: --fields; }
+#long-fields-anchor > button { anchor-name: --long-fields; }
 [popover] { width: min(420px, calc(100vw - 24px)); max-height: min(480px, 70dvh); overflow: auto; margin: 6px 0; padding: 14px 16px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 32px rgb(0 0 0 / .22); position-area: bottom span-left; position-try-fallbacks: top span-left, bottom span-right, top span-right; }
 #requests { position-anchor: --requests; }
-#fields { position-anchor: --fields; position-area: bottom span-right; position-try-fallbacks: top span-right, bottom span-left, top span-left; }
+#fields { position-anchor: --fields; }
+#long-fields { position-anchor: --long-fields; }
+#fields, #long-fields { position-area: bottom span-right; position-try-fallbacks: top span-right, bottom span-left, top span-left; }
 [popover] h2 { font-size: 15px; }
 [popover] > p { color: var(--soft); padding-block: 2px 8px; }
 .switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 8px; border-block-start: 1px solid var(--line); cursor: pointer; }
