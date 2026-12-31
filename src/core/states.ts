@@ -49,3 +49,11 @@ export function changeAnswer(state: 'empty' | 'long' | 'missing', json: Json, sk
     : changeText(json, '', '', fields, texts, skipped, true, () => null);
   return { json: result, fields: [...fields], texts: [...texts] };
 }
+
+/** Is there anything in this answer that a page would show? An answer such as {"ok":true} only says that it worked. */
+export function holdsPageData(text: string | null): boolean {
+  if (!text) return false;
+  let json: Json;
+  try { json = JSON.parse(text); } catch { return false; }
+  return changeAnswer('empty', json).fields.length > 0 || changeAnswer('long', json).fields.length > 0;
+}

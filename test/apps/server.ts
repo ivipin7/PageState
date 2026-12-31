@@ -76,6 +76,17 @@ const PAGES: Record<string, string> = {
   '/links': page(`${LIST_BODY}<a id="tab" href="/static" target="_blank">New tab</a> <a id="away" href="http://example.test/">Another site</a> <button id="save">Save</button><dialog><input></dialog>`, `${LIST}
     document.querySelector('#save').onclick = () => fetch('/save/click', { method: 'POST' });
     fetch('/api/orders').then((r) => r.json()).then(({ data }) => show(data)).finally(() => (document.title = 'ready'));`),
+  // Keeps its notes with a worker.
+  '/notes': page('<h1>Notes</h1>', `
+    const db = await new Promise((ok) => { const r = indexedDB.open('notes', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); });
+    const worker = new Worker('/notes.js');
+    window.write = (text) => new Promise((ok) => { worker.onmessage = () => ok('written'); worker.postMessage(text); setTimeout(() => ok('no answer'), 800); });
+    window.writeWithNewWorker = (text) => new Promise((ok) => { const w = new Worker('/notes.js'); w.onmessage = () => ok('written'); w.postMessage(text); setTimeout(() => ok('no answer'), 800); });
+    window.read = () => new Promise((ok) => { const q = db.transaction('kv').objectStore('kv').get('note'); q.onsuccess = () => ok(q.result); });
+    fetch('/api/orders').finally(() => (document.title = 'ready'));`),
+  '/late': page(LIST_BODY, `${LIST}
+    fetch('/api/orders').then((r) => r.json()).then(({ data }) => show(data)).finally(() => (document.title = 'ready'));`),
+  '/heavy': '<!doctype html><meta charset="utf-8"><title>loading</title><nav>Shop menu</nav><h1>Orders</h1><script type="module" src="/heavy.js"></script>',
   '/storage': page('<h1>Settings</h1>', `
     const open = () => new Promise((ok, no) => { const r = indexedDB.open('app', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = no; });
     const db = await open(); const act = (mode, f) => new Promise((ok, no) => { const t = db.transaction('kv', mode); const q = f(t.objectStore('kv')); t.oncomplete = () => ok(q.result); t.onerror = no; });
@@ -90,6 +101,13 @@ const PAGES: Record<string, string> = {
     document.title = 'ready';`),
 };
 
+/** The code of a big app: it needs a while to arrive in every view, and one order without a title leaves the page blank. */
+const HEAVY = `
+const { data } = await (await fetch('/api/orders')).json();
+document.body.replaceChildren();
+document.body.append(...data.map((o) => Object.assign(document.createElement('p'), { textContent: o.title.toUpperCase() + ' is in our shop' })));
+document.title = 'ready';`;
+
 export interface TestServer { origin: string; writes: string[]; reads: string[]; pages: string[]; close(): Promise<void> }
 
 export async function startServer(apps: Record<string, string> = {}): Promise<TestServer> {
@@ -99,12 +117,14 @@ export async function startServer(apps: Record<string, string> = {}): Promise<Te
     const r = await build({ stdin: { contents: code, loader: 'jsx', resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', define: { 'process.env.NODE_ENV': '"development"' }, logLevel: 'error' });
     bundles.set(`/${name}.js`, r.outputFiles[0].text);
   }));
-  let login = 0;
+  let login = 0, isBuilt = false;
   const server: Server = createServer((q, r) => {
     const path = q.url!.split('?')[0];
     const send = (type: string, body: string, status = 200, more: Record<string, string> = {}) => { r.writeHead(status, { 'content-type': type, ...more }); r.end(body); };
     const json = (o: unknown, status = 200) => send('application/json', JSON.stringify(o), status);
     if (path === '/graphql') { let t = ''; q.on('data', (d) => (t += d)).on('end', () => { reads.push(`graphql ${/"operationName":"(\w+)/.exec(t)?.[1]}`); json({ data: { orders: ORDERS } }); }); return; }
+    // Numbers for a dashboard, asked with POST. It saves nothing.
+    if (path === '/api/numbers') { reads.push('numbers'); return json({ totals: { open: 4, closed: 2 }, late: [] }); }
     if (path === '/api/first') return send('text/plain', `login-${++login}`);
     // A login that may be used once. Using an old one signs everybody out, as strict servers do.
     if (path === '/api/renew') { let t = ''; q.on('data', (d) => (t += d)).on('end', () => (t === `login-${login}` ? json({ next: `login-${++login}` }) : (login = -1000, json({}, 401)))); return; }
@@ -116,6 +136,10 @@ export async function startServer(apps: Record<string, string> = {}): Promise<Te
     if (path === '/api/more') return json({ data: ORDERS.slice(0, 2), total: 2 });
     if (path.startsWith('/_next/static/')) return json([{ regexp: '^/orders$', name: 'Every order page' }]);
     if (path === '/shared.js') return send('text/javascript', "onconnect = (e) => { e.ports[0].onmessage = (m) => fetch(m.data, { method: 'POST' }).catch(() => {}); };");
+    if (path === '/notes.js') return send('text/javascript', "onmessage = (e) => { const r = indexedDB.open('notes', 1); r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); t.objectStore('kv').put(e.data, 'note'); t.oncomplete = () => { r.result.close(); postMessage('written'); }; }; };");
+    // Like a development server that builds a page when it is asked for the first time.
+    if (path === '/late' && !isBuilt) { setTimeout(() => { isBuilt = true; send('text/html', PAGES[path]); }, 11_500); return; }
+    if (path === '/heavy.js') { setTimeout(() => send('text/javascript', HEAVY, 200, { 'cache-control': 'no-store' }), 4_500); return; }
     if (path === '/sw.js') return send('text/javascript', "oninstall = () => skipWaiting(); onactivate = (e) => e.waitUntil(clients.claim()); onfetch = (e) => { if (e.request.mode !== 'navigate') e.respondWith(fetch(e.request)); };");
     if (bundles.has(path)) return send('text/javascript', bundles.get(path)!);
     const html = PAGES[path] ?? (bundles.has(`${path}.js`) ? `<!doctype html><title>loading</title><nav>Shop menu</nav><div id="root"></div><script type="module" src="${path}.js"></script>` : undefined);

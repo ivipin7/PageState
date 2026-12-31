@@ -1,7 +1,7 @@
 // Decides what each request in this view gets, and records what Original receives.
 import { Recording, type Asked, type Recorded } from '../core/match.ts';
 import { decide, isJson, isRead, requestName, whyOff, type Action } from '../core/requests.ts';
-import { changeAnswer, type Json, type State } from '../core/states.ts';
+import { changeAnswer, holdsPageData, type Json, type State } from '../core/states.ts';
 import type { FromView } from './link.ts';
 
 const MAX_ANSWER = 5 * 1024 * 1024;
@@ -22,6 +22,7 @@ export class Engine {
   private hasRecording = false;
   private open = new Set<Asked>();
   private started = new WeakMap<Asked, number>();
+  private atPrivate: (() => void)[] = [];
 
   constructor(readonly state: State, public protectedNow: boolean, private tell: (m: FromView) => void) {
     // Original makes the recording itself. Only after it reloads does it need the one the board kept.
@@ -35,6 +36,9 @@ export class Engine {
   }
   release() { this.released.open(); }
   hold() { this.held ??= gate(); }
+  /** Runs `stop` as soon as this view may no longer use the real storage. */
+  whenPrivate(stop: () => void) { this.atPrivate.push(stop); }
+  goPrivate() { this.atPrivate.splice(0).forEach((stop) => stop()); }
   protect() { this.protectedNow = true; this.held?.open(); this.held = null; }
 
   // ---- for the page
@@ -52,6 +56,14 @@ export class Engine {
   }
   private find(a: Asked): Recorded | null {
     return this.recording.find(a) ?? (whyOff(a.url) === 'Login' ? this.recording.newestFor(a.method, a.url) : null);
+  }
+  /**
+   * Original sent this too, with other content such as the time, and its answer holds nothing that a state changes.
+   * Then the page gets that answer again. An invented one would crash a page that reads numbers from it.
+   */
+  private sameAsBefore(name: string): Recorded | null {
+    const before = this.recording.all().filter((r) => requestName(r.method, r.url, r.body) === name);
+    return before.every((r) => !holdsPageData(r.text)) ? before.at(-1) ?? null : null;
   }
   decide(a: Asked): Action {
     const r = this.find(a);
@@ -87,11 +99,16 @@ export class Engine {
     const r = this.find(a);
     const name = requestName(a.method, a.url, a.body);
     if (action === 'block') {
-      this.tell({ type: 'blocked', what: `${a.method} ${new URL(a.url).pathname}`, why: isRead(a.method) ? 'It logs out' : 'It may change data' });
       const on = this.isOn(a); // a request that is switched off is never slow or broken
+      // Then the page got what this state gives, or lost nothing.
+      const isSimulated = on && (this.state === 'error' || this.state === 'slow');
+      if (isSimulated) this.tell({ type: 'changed', request: name, fields: [] });
+      const before = isRead(a.method) ? null : this.sameAsBefore(name);
+      const isRight = isRead(a.method) || isSimulated || a.unreadable || whyOff(a.url) === 'Tracking' || before !== null;
+      this.tell({ type: 'blocked', what: `${a.method} ${new URL(a.url).pathname}`, why: isRead(a.method) ? 'It logs out' : 'It may change data', missed: !isRight });
       if (on && this.state === 'error') return serverError(a);
       if (on && this.state === 'slow') await this.released.passed;
-      return build(a, { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']], text: '{"data":null}' });
+      return build(a, before ?? { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']], text: '{"data":null}' });
     }
     if (r?.took && (action === 'fail' || action === 'recorded' || action === 'changed')) await new Promise((ok) => later(ok, Math.min(r.took!, LONGEST_DELAY)));
     if (action === 'fail') { this.tell({ type: 'changed', request: name, fields: [] }); return serverError(a); }

@@ -60,3 +60,14 @@ test('a login that runs out while the board is open', async () => {
   await board.page.click('#reload'); await board.until('done');
   expect(await board.page.locator('.alert').count()).toBe(0);
 });
+
+test('a field can be left out of Long text, apart from Missing data', async () => {
+  const board = await open('/fetch'), { page } = board;
+  await page.getByRole('button', { name: 'Longer fields (2)' }).click();
+  await page.locator('#long-fields').getByRole('switch', { name: 'data[].title' }).click();
+  await board.until('simulating'); await board.until('done');
+  expect(await text(board.view('long'))).toContain('Walnut desk lamp from Salem Salem Salem');
+  expect(await text(board.view('missing'))).toContain('(no title) from (no city)');
+  await page.getByRole('button', { name: 'Longer fields (1)' }).waitFor();
+  await page.getByRole('button', { name: 'Emptied fields (2)' }).waitFor();
+});

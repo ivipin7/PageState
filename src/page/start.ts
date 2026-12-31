@@ -43,6 +43,7 @@ function run(state: State, code: string, wasPrivate: boolean) {
     engine.hold();
     const limit = performance.now() + 5000;
     while (engine.writesPending && performance.now() < limit) await new Promise((ok) => setTimeout(ok, 50));
+    engine.goPrivate(); // first, so that no worker writes to a database while it is copied
     const { refused } = await storage.goPrivate(STATES.filter((s) => s !== 'original').map((s) => `${code}-${s}`));
     name.set!.call(window, writeName({ state, code, isPrivate: true }));
     tell({ type: 'held', notCopied: refused });

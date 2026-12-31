@@ -23,13 +23,15 @@ There is nothing to set up: no mock files, no stories, and no changes to your co
 
 Click a view to open it at full size and use it like the real page.
 
+Dates, codes and words that look like fixed values, such as `High` in a field called `priority`, stay as they are, because changing them would break pages that are fine. If Long text or Missing data still changes a field that never changes in real life, switch it off under the view.
+
 ## What it points out
 
 | Warning | Example |
 |---|---|
 | The page, or a part of it, crashed | *Crashed: Cannot read properties of null (reading 'split')* |
 | An error screen replaced the page | *An error screen replaced part of the page* |
-| Nothing is shown | *Blank page* |
+| Nothing is shown, or only a title | *Blank page*, or *Almost blank: only “Tea shop” is left* |
 | A failed page looks like another state | *Looks the same as Empty* |
 | One part of the page belongs to another state | *Says “No orders yet”, like Empty*, or *Still says “Loading…”, like Slow* |
 | Words from the code | *Shows the word “null”* |
@@ -60,15 +62,16 @@ No app at hand? Run `npm run demo` and open http://localhost:4600. Its four mist
 It is made to be used while you are logged in to your own app.
 
 - **Saving is blocked.** The page script stops every request that may change data, and a browser rule stops whatever gets past it. The simulated views load only after the browser has confirmed that rule.
-- **You stay logged in.** Logging out is blocked. The views use their own copy of the page's storage, so they can't fill your real tab with changed data.
+- **You stay logged in.** Logging out is blocked. The views use their own copy of the page's storage, so they can't fill your real tab with changed data. The copies are deleted when the board closes, or the next time you open your app if its tab was closed first.
 - **Your data stays on your computer.** There is no server, account or tracking. The extension's own pages are not allowed to make network requests (`connect-src 'none'` in [src/manifest.json](src/manifest.json)).
 - **It runs only on `localhost` and `127.0.0.1`,** and only while a board is open.
 
-Four things to know:
+Five things to know:
 
 - **Original loads like a normal refresh.** If your page saves something while it loads, such as "mark as seen", that is sent once. After that, saving is blocked there too.
 - **A plain link that changes data can't be recognised,** because it looks like any other link. Logout links with a usual name are blocked.
 - **If your app uses a service worker or a shared worker,** saving through a worker may also be blocked in your other `localhost` tabs while the board is open. The board tells you when this happens.
+- **Web workers stop in Original once the page has loaded,** and never start in the other views. The page script can't reach into a worker, so a worker could still change your real data. The board says so under Original.
 - **Messages over a WebSocket are blocked by the page script only.** Browser rules can't stop them.
 
 ### Why the browser shows a warning

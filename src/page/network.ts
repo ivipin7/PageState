@@ -2,7 +2,7 @@
 import type { Asked } from '../core/match.ts';
 import { isLogout } from '../core/requests.ts';
 import type { Engine } from './engine.ts';
-import type { FromView } from './link.ts';
+import { A_WORKER, type FromView } from './link.ts';
 
 const DEV_PATH = /(^|\/)(ws|ng-cli-ws|sockjs-node|__webpack_hmr|_next\/(webpack-)?hmr|_next\/webpack-hmr|_nuxt\/?.*|__hmr|hmr)\/?$/;
 
@@ -27,7 +27,7 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
     const request = new w.Request(input, init) as Request;
     if (!/^https?:/.test(request.url)) return nativeFetch(request);
     const body = init?.body != null ? describeBody(init.body) : request.body ? await request.clone().text() : '';
-    const asked: Asked = { method: request.method, url: request.url, body };
+    const asked: Asked = { method: request.method, url: request.url, body, unreadable: request.mode === 'no-cors' };
     const stopped = new Promise<never>((_, no) => {
       const stop = () => no(request.signal.reason);
       if (request.signal.aborted) stop(); else request.signal.addEventListener('abort', stop, { once: true });
@@ -98,7 +98,7 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
       // A request that stops the page cannot be delayed or answered later, so only the choice "send or not" is left.
       const action = engine.decide(asked);
       if (action !== 'block' && (action === 'native' || call.method === 'GET' || call.method === 'HEAD')) return goNative();
-      blocked(`${call.method} ${new URL(call.url).pathname}`, 'It may change data');
+      tell({ type: 'blocked', what: `${call.method} ${new URL(call.url).pathname}`, why: 'It may change data', missed: true });
       call.reply = { readyState: 4, response: new Response('{"data":null}'), bytes: new TextEncoder().encode('{"data":null}').buffer as ArrayBuffer, ended: true };
       return;
     }
@@ -170,9 +170,22 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
   } });
 
   // ---------------------------------------------------------------- workers: they could write to the real storage
+  // Original needs its workers while it loads. After that they stop, because this script cannot reach into them.
   const worker = (kind: 'Worker' | 'SharedWorker') => new Proxy(w[kind], { construct(target, args: unknown[], self) {
-    if (!simulated && (kind === 'Worker' || !engine.blocksWrites)) { if (kind === 'SharedWorker') tell({ type: 'worker' }); return Reflect.construct(target, args, self); }
-    blocked('Background worker', 'Workers are not started here');
+    if (!simulated && !engine.blocksWrites) {
+      const started = Reflect.construct(target, args, self);
+      const stopped = () => blocked(A_WORKER, 'Workers stop once the page has loaded');
+      if (kind === 'SharedWorker') { tell({ type: 'worker' }); engine.whenPrivate(() => { (started as SharedWorker).port.close(); stopped(); }); }
+      else {
+        // Many apps stop a worker themselves when its job is done. Then there is nothing to say.
+        const end = () => target.prototype.terminate.call(started);
+        let isDone = false;
+        started.terminate = () => { isDone = true; end(); };
+        engine.whenPrivate(() => { if (!isDone) { end(); stopped(); } });
+      }
+      return started;
+    }
+    blocked(A_WORKER, 'Workers are not started here');
     return quietStub({ postMessage() {}, terminate() {}, port: quietStub({ postMessage() {}, start() {}, close() {} }) });
   } });
   if (w.Worker) w.Worker = worker('Worker');
