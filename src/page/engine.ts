@@ -57,10 +57,13 @@ export class Engine {
   private find(a: Asked): Recorded | null {
     return this.recording.find(a) ?? (whyOff(a.url) === 'Login' ? this.recording.newestFor(a.method, a.url) : null);
   }
-  /** Original sent this too, with other content such as the time, and nothing on the page came from the answer. */
-  private isReport(name: string): boolean {
+  /**
+   * Original sent this too, with other content such as the time, and its answer holds nothing that a state changes.
+   * Then the page gets that answer again. An invented one would crash a page that reads numbers from it.
+   */
+  private sameAsBefore(name: string): Recorded | null {
     const before = this.recording.all().filter((r) => requestName(r.method, r.url, r.body) === name);
-    return before.length > 0 && before.every((r) => !holdsPageData(r.text));
+    return before.every((r) => !holdsPageData(r.text)) ? before.at(-1) ?? null : null;
   }
   decide(a: Asked): Action {
     const r = this.find(a);
@@ -100,11 +103,12 @@ export class Engine {
       // Then the page got what this state gives, or lost nothing.
       const isSimulated = on && (this.state === 'error' || this.state === 'slow');
       if (isSimulated) this.tell({ type: 'changed', request: name, fields: [] });
-      const isRight = isRead(a.method) || isSimulated || a.unreadable || whyOff(a.url) === 'Tracking' || this.isReport(name);
+      const before = isRead(a.method) ? null : this.sameAsBefore(name);
+      const isRight = isRead(a.method) || isSimulated || a.unreadable || whyOff(a.url) === 'Tracking' || before !== null;
       this.tell({ type: 'blocked', what: `${a.method} ${new URL(a.url).pathname}`, why: isRead(a.method) ? 'It logs out' : 'It may change data', missed: !isRight });
       if (on && this.state === 'error') return serverError(a);
       if (on && this.state === 'slow') await this.released.passed;
-      return build(a, { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']], text: '{"data":null}' });
+      return build(a, before ?? { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']], text: '{"data":null}' });
     }
     if (r?.took && (action === 'fail' || action === 'recorded' || action === 'changed')) await new Promise((ok) => later(ok, Math.min(r.took!, LONGEST_DELAY)));
     if (action === 'fail') { this.tell({ type: 'changed', request: name, fields: [] }); return serverError(a); }

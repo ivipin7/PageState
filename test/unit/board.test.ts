@@ -38,7 +38,7 @@ test('texts: the values that a state changed', () => {
 
 test('a view says the most important thing only', () => {
   const view = (state: State, more: object = {}) => ({ state, ready: true, quiet: true, gone: false, released: false, blocked: [], changed: new Map([['GET /api/people', ['people[].name']]]), ...more });
-  const say = (state: State, more: object = {}, session: object = {}, original: object = {}) => noteFor({ open: null, isProtected: true, isTrying: () => false, without: [], views: new Map([['original', view('original', original)], [state, view(state, state === 'original' ? { ...original, ...more } : more)]]), ...session } as any, state)?.text ?? null;
+  const say = (state: State, more: object = {}, session: object = {}, original: object = {}) => noteFor({ open: null, isProtected: true, isTrying: () => false, isRestless: () => false, without: [], views: new Map([['original', view('original', original)], [state, view(state, state === 'original' ? { ...original, ...more } : more)]]), ...session } as any, state)?.text ?? null;
   const save = (what: string, early: boolean, byUser = !early) => ({ what, why: 'It may change data', missed: true, early, byUser });
   expect(say('long')).toBe(null);
   expect(say('original', {}, { open: 'original', isProtected: false })).toBe('One moment. Saving is not blocked yet.');
@@ -56,6 +56,12 @@ test('a view says the most important thing only', () => {
   // Small reports that a page sends by itself are not worth a line, but what the user saves is.
   expect(say('long', { blocked: [save('POST /a', false), save('POST /log', false, false)] })).toBe('Not sent: POST /a');
   expect(say('error', {}, { isTrying: () => true })).toBe('Still trying…');
+  expect(say('error', { quiet: false }, { isRestless: () => true })).toBe('This view keeps loading, so it could not be checked.');
+  // A stopped worker is worth a line in Original only, and a save comes first.
+  const worker = { ...save('Background worker', true), missed: false };
+  expect(say('original', { blocked: [worker] })).toBe('This app uses a web worker, which is stopped here.');
+  expect(say('original', { blocked: [worker, save('POST /a', false)] })).toBe('Not sent: POST /a');
+  expect(say('long', { blocked: [worker] })).toBe(null);
 });
 
 test('only a missing answer makes a view doubtful, not a report that was blocked', () => {

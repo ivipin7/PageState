@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { startServer, type TestServer } from '../apps/server.ts';
-import { openApp, openBoard, sleep, startBrowser, type Browser } from './harness.ts';
+import { openApp, openBoard, says, sleep, startBrowser, type Browser } from './harness.ts';
 
 let b: Browser, server: TestServer;
 beforeAll(async () => { [b, server] = await Promise.all([startBrowser(), startServer()]); });
@@ -100,6 +100,7 @@ test('a worker cannot change the real database from any view', async () => {
   for (const state of ['original', 'empty', 'long'] as const) for (const way of ['write', 'writeWithNewWorker']) expect(await board.view(state).evaluate((w) => (window as any)[w]('from the board'), way), `${state} ${way}`).toBe('no answer');
   expect(await user.evaluate(() => (window as any).read())).toBe('real');
   expect(await user.evaluate(() => (window as any).write('real again'))).toBe('written'); // the user's own tab still works
+  await says(board.page, 'This app uses a web worker, which is stopped here.');
   await board.page.close(); await user.close();
 });
 

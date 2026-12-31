@@ -71,7 +71,7 @@ Five things to know:
 - **Original loads like a normal refresh.** If your page saves something while it loads, such as "mark as seen", that is sent once. After that, saving is blocked there too.
 - **A plain link that changes data can't be recognised,** because it looks like any other link. Logout links with a usual name are blocked.
 - **If your app uses a service worker or a shared worker,** saving through a worker may also be blocked in your other `localhost` tabs while the board is open. The board tells you when this happens.
-- **Web workers stop in Original once the page has loaded,** and never start in the other views. The page script can't reach into a worker, so a worker could still change your real data.
+- **Web workers stop in Original once the page has loaded,** and never start in the other views. The page script can't reach into a worker, so a worker could still change your real data. The board says so under Original.
 - **Messages over a WebSocket are blocked by the page script only.** Browser rules can't stop them.
 
 ### Why the browser shows a warning

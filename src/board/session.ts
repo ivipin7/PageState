@@ -30,6 +30,9 @@ export interface View {
   /** When each request failed in Server error. An app may try again a few times. */
   tries: Map<string, number[]>;
   readyAt: number;
+  /** Since when it loads without being quiet once, and how many pages it loaded in that time. */
+  loadingSince: number;
+  pages: number;
 }
 export type Phase = 'starting' | 'loading' | 'protecting' | 'simulating' | 'done' | 'stopped';
 /** `skip` are the fields that Missing data leaves alone, and `keepShort` the ones that Long text leaves alone. */
@@ -47,7 +50,7 @@ export interface Options {
 const MAX_RECORDING = 50 * 1024 * 1024;
 const FROZEN_AFTER = 5_000;
 const LONGEST_LOAD = 60_000; // some development servers build a page only when it is asked for
-const PATIENCE = 15_000; // for an app that tries a failed request again and again
+const PATIENCE = 15_000; // for an app that tries a failed request, or loads itself, again and again
 const SIMULATED = STATES.filter((s) => s !== 'original');
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 const isCrash = (w: Warning) => w.kind === 'crashed' || w.kind === 'replaced';
@@ -226,7 +229,7 @@ export class Session {
     frame.inert = true;
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
     frame.src = this.options.address;
-    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, errors: [], touched: false, tries: new Map(), readyAt: 0 };
+    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, errors: [], touched: false, tries: new Map(), readyAt: 0, loadingSince: performance.now(), pages: 0 };
     let readyAtLastLoad = 0;
     frame.addEventListener('load', async () => {
       // Every page that the page script can reach has said "ready" by now. Another website never does.
@@ -270,14 +273,17 @@ export class Session {
     return state === 'error' && !!view?.ready && !view.gone && now - view.readyAt < PATIENCE && [...view.tries.values()].some((t) => isStillTrying(t, now));
   }
   /** A slow app may still be loading a view when the board has started all of them. */
-  get isLoading() { return [...this.views.values()].some((v) => v.state !== 'original' && !v.quiet && !v.gone); }
+  get isLoading() { return [...this.views.values()].some((v) => v.state !== 'original' && !v.quiet && !v.gone && !this.isRestless(v)); }
+  /** The page loads itself again and again, or never finishes. The board does not wait for it, and can't judge it. */
+  isRestless(v: View): boolean { return !v.quiet && !v.gone && performance.now() - v.loadingSince > (v.pages > 1 ? PATIENCE : LONGEST_LOAD); }
   /** Every view can be judged now. */
   get isSettled() { return this.phase === 'done' && !this.isLoading && !this.isTrying('error'); }
-  private wasTrying = false;
+  private waitedFor = '';
+  /** Some things change only because time passes. */
   private lookForTries() {
-    const trying = this.isTrying('error');
-    if (trying === this.wasTrying) return;
-    this.wasTrying = trying; this.judge(); this.changedNow();
+    const now = [this.isTrying('error'), ...[...this.views.values()].map((v) => this.isRestless(v))].join();
+    if (now === this.waitedFor) return;
+    this.waitedFor = now; this.judge(); this.changedNow();
   }
   private judge() {
     const looks: Looks = {};
@@ -311,6 +317,8 @@ export class Session {
     if (m.type === 'escape') { if (this.open === view.state) this.show(null); return; }
     if (m.type === 'ready') {
       this.timesReady.set(view, (this.timesReady.get(view) ?? 0) + 1);
+      if (view.quiet) { view.loadingSince = performance.now(); view.pages = 0; }
+      view.pages++;
       view.ready = true; view.gone = false; view.quiet = false; view.released = false; view.blocked = []; view.changed.clear(); view.errors = []; view.tries.clear(); view.readyAt = performance.now();
       if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: skippedIn(this.choices, view.state) });
     }

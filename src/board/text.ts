@@ -1,6 +1,7 @@
 // Every word the board says about a state, and what it can say about a view.
 import type { State } from '../core/states.ts';
 import type { Warning } from '../core/warnings.ts';
+import { A_WORKER } from '../page/link.ts';
 import { askedForMore } from './found.ts';
 import type { Session, View } from './session.ts';
 
@@ -25,6 +26,8 @@ export const WORKER = 'This app uses a background worker. While this board is op
 export const INTRO = 'These are live copies of your page. Click one to use it.';
 export const LOGIN_RAN_OUT = 'Your login ran out on this board. Your own tab is not affected.';
 export const TAKES_LONG = 'Your app needs a while to answer. Still waiting…';
+export const WORKER_STOPPED = 'This app uses a web worker, which is stopped here.';
+export const RESTLESS = 'This view keeps loading, so it could not be checked.';
 export const NOT_YET = 'One moment. Saving is not blocked yet.';
 
 /** True when a view that should differ from Original had nothing to change. */
@@ -42,6 +45,7 @@ export function noteFor(session: Session, state: State): Note | null {
   if (!view) return null;
   if (view.gone) return { text: view.ready ? 'This view left your app.' : 'Could not simulate this state.', fix: 'reload' };
   if (state === 'original' && session.open === state && !session.isProtected) return { text: NOT_YET };
+  if (state !== 'original' && session.isRestless(view)) return { text: RESTLESS, detail: 'The page loads itself again and again, or never finishes.' };
   const last = view.blocked.at(-1);
   if (last?.what === 'New tab') return { text: 'Not opened. A new tab would be your real app.' };
   // Before "nothing to change": without an answer, nobody knows what the page has.
@@ -52,6 +56,7 @@ export function noteFor(session: Session, state: State): Note | null {
   // Only what the user did. Many pages also send small reports by themselves.
   const saved = view.blocked.findLast((b) => b.byUser);
   if (saved) return { text: `Not sent: ${saved.what}`, detail: saved.why };
+  if (state === 'original' && view.blocked.some((b) => b.what === A_WORKER)) return { text: WORKER_STOPPED, detail: 'Parts of the page that need it may not work on this board. Your own tab is not affected.' };
   return null;
 }
 export const list = (all: string[]) => [...new Set(all)].join(', ');
@@ -74,5 +79,6 @@ export const isCounted = (w: Warning) => w.kind !== 'no-effect';
 function summary(session: Session): string {
   if (![...session.views.values()].some((v) => v.changed.size)) return 'Ready';
   const count = [...session.warnings.values()].flat().filter(isCounted).length;
+  if (!count && [...session.views.values()].some((v) => v.state !== 'original' && session.isRestless(v))) return 'Not every view could be checked. Look through the views yourself.';
   return count ? `${count} ${count === 1 ? 'thing' : 'things'} to look at` : 'Nothing stood out. Look through the views yourself: only you know if they are right.';
 }
