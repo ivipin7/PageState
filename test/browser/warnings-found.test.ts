@@ -78,6 +78,7 @@ test('a view that loads itself again and again does not hold up the result', asy
   const board = await open('/again');
   expect(await board.page.locator('#status').innerText()).toMatch(/^Loading the other views: \d of 5$/);
   expect(await warnings(board)).toEqual({});
-  expect(await board.page.locator('#status').innerText()).toBe('Not every view could be checked. Look through the views yourself.');
+  // The board looks at the time once a second, so its words follow a moment later.
+  await expect.poll(() => board.page.locator('#status').innerText(), { timeout: 3_000 }).toBe('Not every view could be checked. Look through the views yourself.');
   await says(board.page, 'This view keeps loading, so it could not be checked.');
 });
