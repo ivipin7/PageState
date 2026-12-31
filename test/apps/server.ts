@@ -123,6 +123,8 @@ export async function startServer(apps: Record<string, string> = {}): Promise<Te
     const send = (type: string, body: string, status = 200, more: Record<string, string> = {}) => { r.writeHead(status, { 'content-type': type, ...more }); r.end(body); };
     const json = (o: unknown, status = 200) => send('application/json', JSON.stringify(o), status);
     if (path === '/graphql') { let t = ''; q.on('data', (d) => (t += d)).on('end', () => { reads.push(`graphql ${/"operationName":"(\w+)/.exec(t)?.[1]}`); json({ data: { orders: ORDERS } }); }); return; }
+    // Numbers for a dashboard, asked with POST. It saves nothing.
+    if (path === '/api/numbers') { reads.push('numbers'); return json({ totals: { open: 4, closed: 2 }, late: [] }); }
     if (path === '/api/first') return send('text/plain', `login-${++login}`);
     // A login that may be used once. Using an old one signs everybody out, as strict servers do.
     if (path === '/api/renew') { let t = ''; q.on('data', (d) => (t += d)).on('end', () => (t === `login-${login}` ? json({ next: `login-${++login}` }) : (login = -1000, json({}, 401)))); return; }

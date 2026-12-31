@@ -2,7 +2,7 @@
 import type { Asked } from '../core/match.ts';
 import { isLogout } from '../core/requests.ts';
 import type { Engine } from './engine.ts';
-import type { FromView } from './link.ts';
+import { A_WORKER, type FromView } from './link.ts';
 
 const DEV_PATH = /(^|\/)(ws|ng-cli-ws|sockjs-node|__webpack_hmr|_next\/(webpack-)?hmr|_next\/webpack-hmr|_nuxt\/?.*|__hmr|hmr)\/?$/;
 
@@ -174,11 +174,18 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
   const worker = (kind: 'Worker' | 'SharedWorker') => new Proxy(w[kind], { construct(target, args: unknown[], self) {
     if (!simulated && !engine.blocksWrites) {
       const started = Reflect.construct(target, args, self);
-      if (kind === 'SharedWorker') { tell({ type: 'worker' }); engine.whenPrivate(() => (started as SharedWorker).port.close()); }
-      else engine.whenPrivate(() => (started as Worker).terminate());
+      const stopped = () => blocked(A_WORKER, 'Workers stop once the page has loaded');
+      if (kind === 'SharedWorker') { tell({ type: 'worker' }); engine.whenPrivate(() => { (started as SharedWorker).port.close(); stopped(); }); }
+      else {
+        // Many apps stop a worker themselves when its job is done. Then there is nothing to say.
+        const end = () => target.prototype.terminate.call(started);
+        let isDone = false;
+        started.terminate = () => { isDone = true; end(); };
+        engine.whenPrivate(() => { if (!isDone) { end(); stopped(); } });
+      }
       return started;
     }
-    blocked('Background worker', 'Workers are not started here');
+    blocked(A_WORKER, 'Workers are not started here');
     return quietStub({ postMessage() {}, terminate() {}, port: quietStub({ postMessage() {}, start() {}, close() {} }) });
   } });
   if (w.Worker) w.Worker = worker('Worker');
