@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import type { Page } from 'playwright-core';
 import { startServer, type TestServer } from '../apps/server.ts';
-import { clickIn, forgetChoices, openApp, openBoard, says, sleep, startBrowser, text, type Browser } from './harness.ts';
+import { clickIn, forgetChoices, openApp, openBoard, says, sleep, startBrowser, text, warnings, type Browser } from './harness.ts';
 
 let b: Browser, server: TestServer;
 beforeAll(async () => { [b, server] = await Promise.all([startBrowser(), startServer()]); });
@@ -15,6 +15,7 @@ test('it says so when there is nothing to change', async () => {
   let board = await open('/static');
   await says(board.page, "This page got its data before it reached the browser, or it has none. PageStates can't change that data yet.");
   expect(await board.page.locator('.card.dimmed').count()).toBe(5);
+  expect(await board.page.locator('#finish').count()).toBe(0); // no request waits, so there is nothing to finish
   await board.page.close();
   board = await open('/shop');
   await says(board.page, 'This page has no lists, so Empty changes nothing here.');
@@ -69,4 +70,14 @@ test('a page that needs more than ten seconds the first time', async () => {
   await board.until('done');
   expect(await text(board.view('original'))).toContain('Walnut desk lamp from Salem');
   expect(await text(board.view('empty'))).toContain('No orders yet');
+});
+
+test('no result is shown while a view is still loading', async () => {
+  // Every view needs more time here than the board waits before it starts the next one.
+  const board = await open('/heavy'), { page } = board;
+  await says(page, 'Loading the other views: ');
+  expect(await page.getByText('Nothing stood out').count()).toBe(0);
+  expect((await warnings(board)).missing).toEqual(["Crashed: Cannot read properties of null (reading 'toUpperCase')"]);
+  expect(await page.getByText('Loading the other views: ').count()).toBe(0);
+  await says(page, 'things to look at');
 });

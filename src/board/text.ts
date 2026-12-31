@@ -58,12 +58,14 @@ export const list = (all: string[]) => [...new Set(all)].join(', ');
 
 export function progress(session: Session): string {
   const ready = [...session.views.values()].filter((v) => v.quiet && v.state !== 'original').length;
+  const loading = `Loading the other views: ${ready} of ${5 - session.without.length}`;
   switch (session.phase) {
     case 'starting': return session.takesLong ? TAKES_LONG : 'Starting…';
     case 'loading': return session.takesLong && !session.views.get('original')?.ready ? TAKES_LONG : 'Loading your page…';
     case 'protecting': return 'Blocking saves…';
-    case 'simulating': return `Loading the other views: ${ready} of ${5 - session.without.length}`;
-    case 'done': return session.isSettled ? summary(session) : 'Server error is still trying…';
+    case 'simulating': return loading;
+    // Never a result before every view has one: "Nothing stood out" would be wrong.
+    case 'done': return session.isLoading ? loading : session.isSettled ? summary(session) : 'Server error is still trying…';
     case 'stopped': return '';
   }
 }

@@ -86,6 +86,7 @@ const PAGES: Record<string, string> = {
     fetch('/api/orders').finally(() => (document.title = 'ready'));`),
   '/late': page(LIST_BODY, `${LIST}
     fetch('/api/orders').then((r) => r.json()).then(({ data }) => show(data)).finally(() => (document.title = 'ready'));`),
+  '/heavy': '<!doctype html><meta charset="utf-8"><title>loading</title><nav>Shop menu</nav><h1>Orders</h1><script type="module" src="/heavy.js"></script>',
   '/storage': page('<h1>Settings</h1>', `
     const open = () => new Promise((ok, no) => { const r = indexedDB.open('app', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = no; });
     const db = await open(); const act = (mode, f) => new Promise((ok, no) => { const t = db.transaction('kv', mode); const q = f(t.objectStore('kv')); t.oncomplete = () => ok(q.result); t.onerror = no; });
@@ -99,6 +100,13 @@ const PAGES: Record<string, string> = {
       cached: async () => (await (await caches.match('/c'))?.text()) ?? null };
     document.title = 'ready';`),
 };
+
+/** The code of a big app: it needs a while to arrive in every view, and one order without a title leaves the page blank. */
+const HEAVY = `
+const { data } = await (await fetch('/api/orders')).json();
+document.body.replaceChildren();
+document.body.append(...data.map((o) => Object.assign(document.createElement('p'), { textContent: o.title.toUpperCase() + ' is in our shop' })));
+document.title = 'ready';`;
 
 export interface TestServer { origin: string; writes: string[]; reads: string[]; pages: string[]; close(): Promise<void> }
 
@@ -129,6 +137,7 @@ export async function startServer(apps: Record<string, string> = {}): Promise<Te
     if (path === '/notes.js') return send('text/javascript', "onmessage = (e) => { const r = indexedDB.open('notes', 1); r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); t.objectStore('kv').put(e.data, 'note'); t.oncomplete = () => { r.result.close(); postMessage('written'); }; }; };");
     // Like a development server that builds a page when it is asked for the first time.
     if (path === '/late' && !isBuilt) { setTimeout(() => { isBuilt = true; send('text/html', PAGES[path]); }, 11_500); return; }
+    if (path === '/heavy.js') { setTimeout(() => send('text/javascript', HEAVY, 200, { 'cache-control': 'no-store' }), 4_500); return; }
     if (path === '/sw.js') return send('text/javascript', "oninstall = () => skipWaiting(); onactivate = (e) => e.waitUntil(clients.claim()); onfetch = (e) => { if (e.request.mode !== 'navigate') e.respondWith(fetch(e.request)); };");
     if (bundles.has(path)) return send('text/javascript', bundles.get(path)!);
     const html = PAGES[path] ?? (bundles.has(`${path}.js`) ? `<!doctype html><title>loading</title><nav>Shop menu</nav><div id="root"></div><script type="module" src="${path}.js"></script>` : undefined);

@@ -269,8 +269,10 @@ export class Session {
     const view = this.views.get(state), now = performance.now();
     return state === 'error' && !!view?.ready && !view.gone && now - view.readyAt < PATIENCE && [...view.tries.values()].some((t) => isStillTrying(t, now));
   }
+  /** A slow app may still be loading a view when the board has started all of them. */
+  get isLoading() { return [...this.views.values()].some((v) => v.state !== 'original' && !v.quiet && !v.gone); }
   /** Every view can be judged now. */
-  get isSettled() { return this.phase === 'done' && !this.isTrying('error'); }
+  get isSettled() { return this.phase === 'done' && !this.isLoading && !this.isTrying('error'); }
   private wasTrying = false;
   private lookForTries() {
     const trying = this.isTrying('error');
