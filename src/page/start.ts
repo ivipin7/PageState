@@ -2,22 +2,20 @@
 import { STATES, type State } from '../core/states.ts';
 import { Engine } from './engine.ts';
 import { isolate, MARK } from './isolate.ts';
-import { readName, writeName, type FromBoard, type FromView } from './link.ts';
+import { onOurBoard, readName, writeName, type FromBoard, type FromView } from './link.ts';
 import { installNetwork } from './network.ts';
 import { watchPage } from './watch.ts';
-
-declare const EXTENSION_ORIGIN: string; // filled in by build.mjs
 
 const viewAbove = (() => { try { return window.parent === window ? null : (window.parent as any)[MARK]; } catch { return null; } })();
 const outermost = location.ancestorOrigins[location.ancestorOrigins.length - 1];
 const view = readName(window.name);
 
-if (outermost !== EXTENSION_ORIGIN) { /* a normal tab, or another website or extension */ }
+if (!outermost?.startsWith('chrome-extension://')) { /* a normal tab, or another website */ }
 else if (viewAbove) viewAbove.install(window); // a frame inside a view shares its role and storage
-else if (view && STATES.includes(view.state as State) && window.parent === window.top) run(view.state as State, view.code, view.isPrivate);
+else if (view && STATES.includes(view.state as State) && window.parent === window.top) onOurBoard(() => run(view.state as State, view.code, view.isPrivate, outermost));
 
-function run(state: State, code: string, wasPrivate: boolean) {
-  const tell = (m: FromView) => window.parent.postMessage({ code, state, ...m }, EXTENSION_ORIGIN);
+function run(state: State, code: string, wasPrivate: boolean, board: string) {
+  const tell = (m: FromView) => window.parent.postMessage({ code, state, ...m }, board);
   const startPrivate = state !== 'original' || wasPrivate;
 
   // Hide the frame's name from the page, but keep it, so a reload still knows its role.
@@ -29,7 +27,7 @@ function run(state: State, code: string, wasPrivate: boolean) {
   const storage = isolate(`${code}-${state}`, startPrivate, (what) => tell({ type: 'blocked', what, why: 'It may change data' }), (w) => installNetwork(w, engine, tell));
 
   window.addEventListener('message', (e) => {
-    if (e.origin !== EXTENSION_ORIGIN || e.data?.code !== code) return;
+    if (e.origin !== board || e.data?.code !== code) return;
     e.stopImmediatePropagation(); // the page never sees these
     const m = e.data as FromBoard;
     if (m.type === 'recording') engine.receive(m.answers, m.choices, m.skip);
