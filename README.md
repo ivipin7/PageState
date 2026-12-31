@@ -63,7 +63,7 @@ It is made to be used while you are logged in to your own app.
 
 - **Saving is blocked.** The page script stops every request that may change data, and a browser rule stops whatever gets past it. The simulated views load only after the browser has confirmed that rule.
 - **You stay logged in.** Logging out is blocked. The views use their own copy of the page's storage, so they can't fill your real tab with changed data. The copies are deleted when the board closes, or the next time you open your app if its tab was closed first.
-- **Your data stays on your computer.** There is no server, account or tracking. The extension's own pages are not allowed to make network requests (`connect-src 'none'` in [src/manifest.json](src/manifest.json)).
+- **Your data stays on your computer.** There is no server, account or tracking. The extension's own pages are not allowed to make network requests (`connect-src 'none'` in [src/manifest.json](src/manifest.json)). [PRIVACY.md](PRIVACY.md) lists everything it reads and remembers.
 - **It runs only on `localhost` and `127.0.0.1`,** and only while a board is open.
 
 Five things to know:
@@ -97,6 +97,7 @@ Not tested yet: macOS, apps that already use Mock Service Worker, and live code 
 npm run types          # check the types
 npm test               # unit tests, a few seconds
 npm run test:browser   # tests in a real browser, about two minutes
+npm run pack           # one zip file for an extension store
 ```
 
 The browser tests use Edge. Set `PS_BROWSER=chrome` to use Chrome.

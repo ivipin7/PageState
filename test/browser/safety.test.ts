@@ -82,6 +82,16 @@ test('a normal tab, another website or another extension cannot switch the page 
   await page.close(); await board.page.close(); rmSync(dir, { recursive: true, force: true });
 });
 
+test('the board works under any extension ID, because each store gives its own', async () => {
+  expect(JSON.parse(readFileSync('dist/manifest.json', 'utf8'))).not.toHaveProperty('key'); // a store may refuse it
+  const dir = mkdtempSync(join(tmpdir(), 'pagestates-copy-')); cpSync('dist', dir, { recursive: true });
+  const id = await b.load(dir); expect(id).not.toBe(b.id);
+  const url = `${server.origin}/fetch`, user = await openApp(b, url);
+  const board = await openBoard({ ...b, id }, url);
+  expect(await board.page.evaluate(() => [...(globalThis as any).session.views.keys()])).toHaveLength(6);
+  await board.page.close(); await user.close(); rmSync(dir, { recursive: true, force: true });
+});
+
 test('the extension cannot make network calls of its own', async () => {
   const page = await b.ctx.newPage(); await page.goto(`chrome-extension://${b.id}/board.html`);
   server.pages.length = server.reads.length = 0;

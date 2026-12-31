@@ -13,6 +13,21 @@ export function readName(name: string): ViewName | null {
   return tag === TAG && state && code ? { state: state as ViewName['state'], code, isPrivate: flag === 'private' } : null;
 }
 
+// Only prepare.ts can ask the browser for our extension's ID, so it checks the board and tells the page script.
+// Both run before the page's own code, but either may be first: one tells at once, the other also asks.
+const ASK = `${TAG}-ask`, OURS = `${TAG}-ours`;
+/** For prepare.ts: this frame is on our own board. */
+export function sayOurBoard() {
+  const say = () => void window.dispatchEvent(new Event(OURS));
+  window.addEventListener(ASK, say, { once: true });
+  say();
+}
+/** For the page script: runs `then` before the page's own code, but only on our own board. */
+export function onOurBoard(then: () => void) {
+  window.addEventListener(OURS, then, { once: true });
+  window.dispatchEvent(new Event(ASK));
+}
+
 export type FromView =
   | { type: 'ready'; state: State }
   | { type: 'recorded'; answer: Recorded }
