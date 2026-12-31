@@ -32,6 +32,7 @@ test('a small view opens at full size, can be used there, and still saves nothin
     expect(await page.evaluate((s) => { const f = [...document.querySelectorAll('iframe')].find((x) => x.name.startsWith(`pagestates:${s}:`))!; return Math.round(f.getBoundingClientRect().width); }, state)).toBe(1280);
     await clickIn(board, state, '#save');
     await says(page, 'Not sent from this view: POST /save/click');
+    expect(await page.locator('.about > p').first().innerText()).toMatch(/\. Not sent: POST \/save\/click – It may change data$/);
     await page.click('#back');
     expect(await page.locator(`#card-${state} .note`).innerText()).toBe('Not sent: POST /save/click');
   }

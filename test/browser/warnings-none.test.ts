@@ -37,3 +37,12 @@ test.each(['/fetch', '/gql'])('the sample page %s', async (path) => {
   const board = await open(path);
   expect(await warnings(board)).toEqual({});
 });
+
+test.each([['/chooser', 'slow', 'empty'], ['/chooser?empty', 'empty', 'slow']] as const)("Google's language chooser says nothing about a view: %s", async (path, has, hasNot) => {
+  const board = await open(path);
+  expect(await warnings(board)).toEqual({});
+  for (const state of ['error', has] as const) expect(await text(board.view(state)), state).toContain('Powered by Translate');
+  for (const state of ['original', hasNot] as const) expect(await text(board.view(state)), state).not.toContain('Powered by');
+  const { lines, drawn } = await board.page.evaluate(() => (globalThis as any).session.views.get('error').seen);
+  expect({ lines, drawn }).toEqual({ lines: ['Shop menu', 'Orders', 'Your orders did not load. Try again later.'], drawn: 0 });
+});

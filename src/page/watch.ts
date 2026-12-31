@@ -7,6 +7,8 @@ const STILL = 2_000, LONGEST_WAIT = 10_000;
 const MAX_LINES = 3_000, MAX_LINE = 300, MAX_ELEMENTS = 3_000, MAX_ERRORS = 20;
 const NOT_DRAWN = /^(script|style|template|noscript|link|meta|br)$/;
 const PICTURES = /^(img|svg|canvas|video|picture|progress|meter|iframe|input|select|textarea)$/;
+// Google's language chooser. It loads in its own time and sometimes not at all, so one view has it and the next one does not.
+const CHOOSER = '.goog-te-gadget';
 
 /** Quiet: no data request is waiting, and the text has not changed for 2 seconds. A clock never stops, so there is a limit. */
 export function watchPage(engine: Engine, tell: (m: FromView) => void) {
@@ -56,9 +58,16 @@ function watchErrors(tell: (m: FromView) => void) {
 function look(): Seen {
   const { body, scrollingElement: root } = document;
   // Text inside a shadow root is not part of this. That also leaves out the error windows of Vite and Next.js.
-  const lines = (body?.innerText ?? '').split(/[\n\t]+/).map((l) => l.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE)).filter(Boolean).slice(0, MAX_LINES);
+  const lines = textOf(body).split(/[\n\t]+/).map((l) => l.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE)).filter(Boolean).slice(0, MAX_LINES);
   const route = /^#!?\//.test(location.hash) ? location.hash.split('?')[0] : '';
   return { lines, drawn: body ? countDrawn(body) : 0, busy: findBusy(), wider: root ? Math.max(0, root.scrollWidth - root.clientWidth) : 0, path: (location.pathname + route).slice(0, 1_000) };
+}
+
+/** The visible text of the page, without the language chooser: that says nothing about the page itself. */
+function textOf(body: HTMLElement | null): string {
+  let text = body?.innerText ?? '';
+  for (const el of document.querySelectorAll<HTMLElement>(CHOOSER)) if (el.checkVisibility()) text = text.replace(el.innerText.trim(), '');
+  return text;
 }
 
 /** Spinners and grey placeholder boxes nearly always use an animation that never ends. */
@@ -81,7 +90,7 @@ function countDrawn(body: HTMLElement): number {
     if (NOT_DRAWN.test(el.localName) || (el as SVGElement).ownerSVGElement) continue;
     const { width, height } = el.getBoundingClientRect();
     if (width < 4 || height < 4 || width * height > screen * 0.9) continue; // the page's own background does not count
-    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest(CHOOSER)) continue;
     if (PICTURES.test(el.localName)) { drawn++; continue; }
     const s = getComputedStyle(el);
     if (!/^(transparent|rgba\(0, 0, 0, 0\))$/.test(s.backgroundColor) || s.backgroundImage !== 'none' || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat((s as any)[`border${side}Width`]) > 0)) drawn++;

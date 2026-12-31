@@ -71,7 +71,7 @@ export function Board({ session, boxes, watch }: { session: Session; boxes: Map<
       </header>
       {session.frozen && <Frozen session={session} />}
       {session.phase === 'stopped' && <div class="alert" role="alert"><p id="status"><strong>{session.problem}</strong></p><button type="button" onClick={() => void session.reloadAll()}>Try again</button></div>}
-      {open && <div class="about"><p><strong>{MEANS[open]}.</strong> {note?.text}{note?.detail && <small> {note.detail}</small>}</p>{!!warnings.length && <FullWarnings all={warnings} />}<Actions session={session} state={open} /></div>}
+      {open && <div class="about"><p><strong>{MEANS[open]}.</strong> {note?.text}{note?.detail && <small>{/[.…]$/.test(note.text) ? ' ' : ' – '}{note.detail}</small>}</p>{!!warnings.length && <FullWarnings all={warnings} />}<Actions session={session} state={open} /></div>}
       {session.loginRanOut && <div class="alert" role="alert"><p><strong>{LOGIN_RAN_OUT}</strong> Load the views again to use a new login.</p></div>}
       {!open && nothingOn && <p class="notice" id="nothing">{requests.length ? ALL_OFF : NO_REQUESTS}</p>}
       {!open && intro && !gone && <p class="notice" id="intro">{INTRO}</p>}
