@@ -29,6 +29,7 @@ const SHARED = 0.6; // of the words that Original does not have
 const EQUAL = 0.98; // of all words
 const TOO_WIDE = 20; // pixels. A scrollbar alone takes about 15
 const MISTAKES = /^(TypeError|ReferenceError|RangeError)$/; // mistakes in the code, not failed requests
+const COUNTS = /\p{N}/u; // "Updated 3 seconds ago" is different in every view, whatever its state
 const CODE_WORDS = /(?<![\p{L}\p{N}_])(null|undefined|NaN|Invalid Date|\[object Object\])(?![\p{L}\p{N}_])/u;
 const NOTHING_HERE = 'People may think that there is nothing here, but the data failed to load.';
 const NOT_THE_PAGE = /failed to fetch|load failed|networkerror|hydrat/i; // failed requests, and timing in development
@@ -93,7 +94,7 @@ function stillWaiting(state: State, looks: Looks): string | null {
   const normal = original!.seen;
   const line = without(slow.seen.lines, normal.lines).find((l) => seen.lines.includes(l) && letters(l) > 0
     // Slow and Empty may share a normal sentence, such as "Select a chat". Three dots mean waiting in any language.
-    && (/(…|\.\.\.)$/.test(l) || (state === 'error' && !!empty && !empty.seen.lines.includes(l))));
+    && (/(…|\.\.\.)$/.test(l) || (state === 'error' && !COUNTS.test(l) && !!empty && !empty.seen.lines.includes(l))));
   if (line) return `Still says ${quote(line)}, like Slow`;
   const count = (names: string[], name: string) => names.filter((n) => n === name).length;
   const isBusy = slow.seen.busy.some((n) => count(slow.seen.busy, n) > count(normal.busy, n) && count(seen.busy, n) > count(normal.busy, n));
@@ -103,7 +104,7 @@ function stillWaiting(state: State, looks: Looks): string | null {
 function saysEmpty(looks: Looks): string | null {
   const { empty, slow, original, error } = looks;
   if (!empty?.changed) return null;
-  const line = without(empty.seen.lines, [...original!.seen.lines, ...(slow?.seen.lines ?? [])]).find((l) => error!.seen.lines.includes(l) && letters(l) > 1 && !/\d/.test(l));
+  const line = without(empty.seen.lines, [...original!.seen.lines, ...(slow?.seen.lines ?? [])]).find((l) => error!.seen.lines.includes(l) && letters(l) > 1 && !COUNTS.test(l));
   return line ? `Says ${quote(line)}, like Empty` : null;
 }
 
