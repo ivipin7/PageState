@@ -6,13 +6,15 @@ import { chromium, type BrowserContext, type Frame, type Page } from 'playwright
 import type { State } from '../../src/core/states.ts';
 
 export const CHANNEL = process.env.PS_BROWSER ?? 'msedge';
+/** A real window, outside the screen. Some problems with the mouse are far more common there than in a browser without one. */
+const WINDOW = process.env.PS_WINDOW ? ['--window-position=-4000,0', '--force-device-scale-factor=1'] : [];
 
 export interface Browser { ctx: BrowserContext; id: string; closeTabs(): Promise<void>; load(path: string): Promise<string>; close(): Promise<void> }
 export async function startBrowser(): Promise<Browser> {
   const dir = mkdtempSync(join(tmpdir(), 'pagestates-test-'));
   mkdirSync(join(dir, 'Default'));
   writeFileSync(join(dir, 'Default', 'Preferences'), JSON.stringify({ extensions: { ui: { developer_mode: true } } }));
-  const ctx = await chromium.launchPersistentContext(dir, { channel: CHANNEL, headless: true, viewport: { width: 1500, height: 1000 }, ignoreDefaultArgs: ['--disable-extensions'], args: ['--enable-unsafe-extension-debugging'] });
+  const ctx = await chromium.launchPersistentContext(dir, { channel: CHANNEL, headless: !WINDOW.length, viewport: { width: 1500, height: 1000 }, ignoreDefaultArgs: ['--disable-extensions'], args: ['--enable-unsafe-extension-debugging', ...WINDOW] });
   const cdp = await ctx.browser()!.newBrowserCDPSession();
   const load = async (path: string) => ((await cdp.send('Extensions.loadUnpacked' as any, { path: resolve(path) })) as any).id as string;
   const id = await load('dist');

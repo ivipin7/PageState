@@ -83,6 +83,22 @@ test('one part of the page that belongs to another state', () => {
   expect(judge('error', look([...MENU, 'The orders did not load. Please try again.'], { busy: ['pulse'] }), spin)).toEqual([]);
 });
 
+test('a line that is different every time, such as "Updated 3 seconds ago", says nothing about a state', () => {
+  // Every way in which six views can show one of three times, or none.
+  const STATES = ['original', 'slow', 'empty', 'error', 'long', 'missing'] as const, rows = ROWS.flatMap(([a, b, c, d]) => [`${a} ${a}`, b, c, d]);
+  const failed = look([...MENU, 'Your orders', 'Your orders did not load. Try again.']);
+  for (const time of [(n: number) => `Updated ${n} seconds ago`, (n: number) => `Last sync 19:42:0${n}`, (n: number) => `${n} visitors now`]) {
+    for (let way = 0; way < 4 ** 6; way++) {
+      const at = (o: Look, i: number): Look => { const n = Math.floor(way / 4 ** i) % 4; return n ? { ...o, seen: { ...o.seen, lines: [...o.seen.lines, time(n)] } } : o; };
+      const warningsFor = (error: Look) => { const looks = Object.fromEntries([original, slow, empty, error, look([...MENU, 'Your orders', ...rows]), look([...MENU, 'Your orders', ...rows])].map((o, i) => [STATES[i], at(o, i)])) as Looks; return findWarnings('error', looks, () => TEXTS).map((w) => w.text).join(); };
+      expect(warningsFor(failed)).toBe('');
+      // What is really wrong is still found.
+      expect(warningsFor(slow)).toMatch(/^(Looks the same as Slow|Still says “Loading orders…”, like Slow)$/);
+      expect(warningsFor(empty)).toMatch(/^(Looks the same as Empty|Says “You have no orders yet”, like Empty)$/);
+    }
+  }
+});
+
 test('blank, sent away, too wide, and words from the code', () => {
   expect(judge('slow', look([], { drawn: 0 }))).toEqual(['blank: Blank page']);
   expect(judge('slow', look([], { drawn: 1 }))).toEqual([]); // a spinner

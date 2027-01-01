@@ -100,7 +100,7 @@ npm run test:browser   # tests in a real browser, about two minutes
 npm run pack           # one zip file for an extension store
 ```
 
-The browser tests use Edge. Set `PS_BROWSER=chrome` to use Chrome.
+The browser tests use Edge. Set `PS_BROWSER=chrome` to use Chrome. They run without a window. Set `PS_WINDOW=1` to use real ones, outside the screen: some problems with the mouse show up far more often there.
 
 | Folder | What is in it |
 |---|---|
