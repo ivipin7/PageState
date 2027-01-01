@@ -6,6 +6,9 @@ import { A_WORKER, type FromView } from './link.ts';
 
 const DEV_PATH = /(^|\/)(ws|ng-cli-ws|sockjs-node|__webpack_hmr|_next\/(webpack-)?hmr|_next\/webpack-hmr|_nuxt\/?.*|__hmr|hmr)\/?$/;
 
+const TOO_LONG = /time(d|-)? ?out/i;
+const isTooLong = (reason: any) => TOO_LONG.test(`${reason?.name} ${reason?.code} ${reason?.message}`);
+
 function describeBody(body: unknown): string {
   if (body == null) return '';
   if (typeof body === 'string') return body;
@@ -29,7 +32,7 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
     const body = init?.body != null ? describeBody(init.body) : request.body ? await request.clone().text() : '';
     const asked: Asked = { method: request.method, url: request.url, body, unreadable: request.mode === 'no-cors' };
     const stopped = new Promise<never>((_, no) => {
-      const stop = () => no(request.signal.reason);
+      const stop = () => { engine.stopsWaiting(asked, isTooLong(request.signal.reason)); no(request.signal.reason); };
       if (request.signal.aborted) stop(); else request.signal.addEventListener('abort', stop, { once: true });
     });
     stopped.catch(() => {});
@@ -45,7 +48,7 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
   // The page keeps a real XMLHttpRequest. Only when we answer it ourselves do its properties come from `Reply`.
   const X = w.XMLHttpRequest.prototype;
   const nat = { open: X.open, send: X.send, setRequestHeader: X.setRequestHeader, abort: X.abort, getResponseHeader: X.getResponseHeader, getAllResponseHeaders: X.getAllResponseHeaders };
-  interface Reply { readyState: number; response: Response | null; bytes: ArrayBuffer; ended: boolean; timer?: number }
+  interface Reply { readyState: number; response: Response | null; bytes: ArrayBuffer; ended: boolean; timer?: number; asked?: Asked; start?: number }
   interface Call { method: string; url: string; isAsync: boolean; headers: [string, string][]; reply: Reply | null }
   const calls = new WeakMap<XMLHttpRequest, Call>();
   const replyOf = (x: XMLHttpRequest) => calls.get(x)?.reply ?? null;
@@ -55,6 +58,8 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
   const end = (x: XMLHttpRequest, reply: Reply, how: 'load' | 'error' | 'timeout' | 'abort') => {
     if (reply.ended) return;
     reply.ended = true; clearTimeout(reply.timer);
+    // Before the page reacts. axios watches the time itself and stops the request then, so that counts as too long as well.
+    if (reply.asked && how !== 'load') engine.stopsWaiting(reply.asked, how === 'timeout' || (x.timeout > 0 && performance.now() - reply.start! >= x.timeout * 0.9));
     if (how !== 'load') { reply.response = null; reply.bytes = new ArrayBuffer(0); }
     reply.readyState = 4; fire(x, 'readystatechange'); fire(x, how, reply.bytes.byteLength); fire(x, 'loadend', reply.bytes.byteLength);
   };
@@ -103,7 +108,7 @@ export function installNetwork(w: any, engine: Engine, tell: (m: FromView) => vo
       return;
     }
     if (!wait) { const action = engine.decide(asked); if (action === 'native') return goNative(); }
-    const reply: Reply = { readyState: 1, response: null, bytes: new ArrayBuffer(0), ended: false };
+    const reply: Reply = { readyState: 1, response: null, bytes: new ArrayBuffer(0), ended: false, asked, start: performance.now() };
     call.reply = reply;
     void (async () => {
       await wait;

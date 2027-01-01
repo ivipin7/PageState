@@ -14,9 +14,9 @@ export function readMessage(data: any, code: string, state: State): FromView | n
     case 'held': return isTextList(data.notCopied) ? { type: 'held', notCopied: data.notCopied } : null;
     case 'blocked': return isText(data.what) && isText(data.why) ? { type: 'blocked', what: data.what, why: data.why, missed: data.missed === true } : null;
     case 'changed': return isText(data.request) && isTextList(data.fields) ? { type: 'changed', request: data.request, fields: data.fields } : null;
-    case 'seen': {
+    case 'seen': case 'gave-up': {
       const s = data.seen;
-      return s && isTextList(s.lines) && isNumber(s.drawn) && isTextList(s.busy) && isNumber(s.wider) && isText(s.path) ? { type: 'seen', seen: { lines: s.lines, drawn: s.drawn, busy: s.busy, wider: s.wider, path: s.path } } : null;
+      return s && isTextList(s.lines) && isNumber(s.drawn) && isTextList(s.busy) && isNumber(s.wider) && isText(s.path) ? { type: data.type, seen: { lines: s.lines, drawn: s.drawn, busy: s.busy, wider: s.wider, path: s.path } } : null;
     }
     case 'error': {
       const e = data.error;
