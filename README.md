@@ -53,7 +53,7 @@ npm run build
 
 1. Open `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode**.
 2. Click **Load unpacked** and choose the `dist` folder.
-3. Open your app on `localhost` and click the PageStates icon.
+3. Open your app on `localhost` and click the PageStates icon. The first time, it shows what it reads and asks if you agree.
 
 No app at hand? Run `npm run demo` and open http://localhost:4600. Its four mistakes are marked in [demo/page.html](demo/page.html).
 

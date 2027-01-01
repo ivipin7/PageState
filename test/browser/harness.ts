@@ -10,7 +10,8 @@ export const CHANNEL = process.env.PS_BROWSER ?? 'msedge';
 const WINDOW = process.env.PS_WINDOW ? ['--window-position=-4000,0', '--force-device-scale-factor=1'] : [];
 
 export interface Browser { ctx: BrowserContext; id: string; closeTabs(): Promise<void>; load(path: string): Promise<string>; close(): Promise<void> }
-export async function startBrowser(): Promise<Browser> {
+/** With `hasAgreed`, the question on the first screen was already answered, so a board opens at once. */
+export async function startBrowser({ hasAgreed = true } = {}): Promise<Browser> {
   const dir = mkdtempSync(join(tmpdir(), 'pagestates-test-'));
   mkdirSync(join(dir, 'Default'));
   writeFileSync(join(dir, 'Default', 'Preferences'), JSON.stringify({ extensions: { ui: { developer_mode: true } } }));
@@ -18,6 +19,7 @@ export async function startBrowser(): Promise<Browser> {
   const cdp = await ctx.browser()!.newBrowserCDPSession();
   const load = async (path: string) => ((await cdp.send('Extensions.loadUnpacked' as any, { path: resolve(path) })) as any).id as string;
   const id = await load('dist');
+  if (hasAgreed) await forgetChoices({ ctx, id });
   // Boards first, so that the background can clean up through the app's own tab.
   const closeTabs = async () => { const all = ctx.pages(); for (const p of [...all.filter((x) => x.url().startsWith('chrome-extension:')), ...all.filter((x) => !x.url().startsWith('chrome-extension:') && x.url() !== 'about:blank')]) await p.close(); };
   return { ctx, id, load, closeTabs, close: async () => { await ctx.close(); try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* still in use */ } } };
@@ -37,6 +39,7 @@ export async function openBoard(b: Browser, url: string, until: string | null = 
   await page.goto(`chrome-extension://${b.id}/board.html`);
   const tab = await page.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id ?? '', url);
   await page.goto(`chrome-extension://${b.id}/board.html?${new URLSearchParams({ url, tab: String(tab) })}`);
+  await page.waitForFunction(() => (globalThis as any).session || document.querySelector('.alone, .welcome'));
   const board: Board = {
     page,
     view: (state) => { const f = page.frames().find((x) => x.name().startsWith(`pagestates:${state}:`)); if (!f) throw new Error(`No ${state} view`); return f; },
@@ -65,8 +68,8 @@ export async function clickIn(board: Board, state: State, selector: string, { is
   await board.page.mouse.click(x, y);
 }
 export const says = (page: Page, words: string) => page.getByText(words, { exact: false }).first().waitFor({ timeout: 12_000 });
-/** Forgets the choices that an earlier test saved. */
-export async function forgetChoices(b: Browser) { const p = await b.ctx.newPage(); await p.goto(`chrome-extension://${b.id}/board.html`); await p.evaluate(() => chrome.storage.local.clear()); await p.close(); }
+/** Forgets the choices that an earlier test saved, but not that the question on the first screen was answered. */
+export async function forgetChoices({ ctx, id }: Pick<Browser, 'ctx' | 'id'>) { const p = await ctx.newPage(); await p.goto(`chrome-extension://${id}/board.html`); await p.evaluate(async () => { await chrome.storage.local.clear(); await chrome.storage.local.set({ agreedTo: 1 }); }); await p.close(); }
 /** What stands out in each view, once every view had its time. */
 export async function warnings(board: Board, wait = true): Promise<Record<string, string[]>> {
   if (wait) { await board.page.waitForFunction(() => (globalThis as any).session.isSettled, null, { timeout: 25_000 }); await sleep(300); }
