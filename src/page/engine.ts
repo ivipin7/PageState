@@ -22,6 +22,10 @@ export class Engine {
   private hasRecording = false;
   private open = new Set<Asked>();
   private started = new WeakMap<Asked, number>();
+  private late = new Set<Asked>();
+  private stopped = new WeakSet<Asked>();
+  /** Slow: the page stopped waiting for this request, because it took too long or for another reason. */
+  onGiveUp: ((a: Asked, isTooLong: boolean) => void) | null = null;
   private atPrivate: (() => void)[] = [];
 
   constructor(readonly state: State, public protectedNow: boolean, private tell: (m: FromView) => void) {
@@ -34,7 +38,7 @@ export class Engine {
     answers.forEach((a) => this.recording.add(a));
     this.choices = choices; this.skip = skip; this.hasRecording = true; this.arrived.open();
   }
-  release() { this.released.open(); }
+  release() { this.late.clear(); this.released.open(); }
   hold() { this.held ??= gate(); }
   /** Runs `stop` as soon as this view may no longer use the real storage. */
   whenPrivate(stop: () => void) { this.atPrivate.push(stop); }
@@ -43,6 +47,11 @@ export class Engine {
 
   // ---- for the page
   get pending() { return this.open.size; }
+  /** Slow: waits until the data may arrive. */
+  private async arrival(a: Asked) { if (!this.stopped.has(a)) this.late.add(a); await this.released.passed; }
+  stopsWaiting(a: Asked, isTooLong: boolean) { this.stopped.add(a); try { if (this.late.delete(a)) this.onGiveUp?.(a, isTooLong); } catch { /* the page has to go on */ } }
+  /** Slow: the same request is waiting, for example because the page asked again at once. */
+  isWaitingFor(a: Asked) { return [...this.late].some((x) => x.method === a.method && x.url === a.url && x.body === a.body); }
   get writesPending() { return [...this.open].some((a) => !isRead(a.method)); }
   get blocksWrites() { return this.protectedNow || this.held !== null; }
   isOn = (a: Asked) => this.choices[requestName(a.method, a.url, a.body)] ?? whyOff(a.url) === null;
@@ -107,14 +116,14 @@ export class Engine {
       const isRight = isRead(a.method) || isSimulated || a.unreadable || whyOff(a.url) === 'Tracking' || before !== null;
       this.tell({ type: 'blocked', what: `${a.method} ${new URL(a.url).pathname}`, why: isRead(a.method) ? 'It logs out' : 'It may change data', missed: !isRight });
       if (on && this.state === 'error') return serverError(a);
-      if (on && this.state === 'slow') await this.released.passed;
+      if (on && this.state === 'slow') await this.arrival(a);
       return build(a, before ?? { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']], text: '{"data":null}' });
     }
     if (r?.took && (action === 'fail' || action === 'recorded' || action === 'changed')) await new Promise((ok) => later(ok, Math.min(r.took!, LONGEST_DELAY)));
     if (action === 'fail') { this.tell({ type: 'changed', request: name, fields: [] }); return serverError(a); }
     if (action === 'wait') {
       this.tell({ type: 'changed', request: name, fields: [] });
-      await this.released.passed;
+      await this.arrival(a);
       return r && r.text !== null ? build(a, r) : isRead(a.method) ? this.native(a, ask) : build(a, { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']], text: '{"data":null}' });
     }
     if (action === 'recorded') return r!.tooLarge && isRead(a.method) ? ask() : build(a, r!);

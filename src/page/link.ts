@@ -35,6 +35,7 @@ export type FromView =
   | { type: 'recorded'; answer: Recorded }
   | { type: 'quiet' }
   | { type: 'seen'; seen: Seen } // what a person can see, just before `quiet` and after every change
+  | { type: 'gave-up'; seen: Seen } // Slow: the page stopped waiting for data. This is what it showed until then
   | { type: 'error'; error: PageError }
   | { type: 'touched' } // the user clicked or typed in this view
   | { type: 'alive' } // sent every second, so the board notices a freeze, and when the board asks

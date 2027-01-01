@@ -3,6 +3,7 @@ import type { PageError, Seen } from '../core/warnings.ts';
 import type { Engine } from './engine.ts';
 import type { FromView } from './link.ts';
 
+const later = setTimeout; // kept here, because a page may replace it
 const STILL = 2_000, LONGEST_WAIT = 10_000;
 const MAX_LINES = 3_000, MAX_LINE = 300, MAX_ELEMENTS = 3_000, MAX_ERRORS = 20;
 const NOT_DRAWN = /^(script|style|template|noscript|link|meta|br)$/;
@@ -33,8 +34,18 @@ export function watchPage(engine: Engine, tell: (m: FromView) => void) {
   setInterval(() => { if (isQuiet) report(); }, 1_000);
   for (const type of ['popstate', 'hashchange']) window.addEventListener(type, () => { isNew = true; });
 
+  // The page is as it was while it waited: it hears about this only afterwards.
+  let isTouched = false, hasGivenUp = false;
+  engine.onGiveUp = (a, isTooLong) => {
+    // Without a time limit, it may only be a part of the page that went away while loading, or after a click.
+    if (hasGivenUp || (!isTooLong && (!isQuiet || isTouched))) return;
+    const seen = look(), say = () => { if (hasGivenUp) return; hasGivenUp = true; tell({ type: 'gave-up', seen }); };
+    // A live code update stops a request and asks again at once. Then the page is still waiting.
+    if (isTooLong) say(); else later(() => { if (!engine.isWaitingFor(a)) say(); }, 50);
+  };
+
   // From the first real click or key on, a change may come from the user.
-  const touch = (e: Event) => { if (!e.isTrusted) return; tell({ type: 'touched' }); for (const t of ['pointerdown', 'keydown']) window.removeEventListener(t, touch, true); };
+  const touch = (e: Event) => { if (!e.isTrusted) return; isTouched = true; tell({ type: 'touched' }); for (const t of ['pointerdown', 'keydown']) window.removeEventListener(t, touch, true); };
   for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, touch, true);
   watchErrors(tell);
 }

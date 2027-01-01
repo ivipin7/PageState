@@ -32,6 +32,7 @@ const MISTAKES = /^(TypeError|ReferenceError|RangeError)$/; // mistakes in the c
 const COUNTS = /\p{N}/u; // "Updated 3 seconds ago" is different in every view, whatever its state
 const CODE_WORDS = /(?<![\p{L}\p{N}_])(null|undefined|NaN|Invalid Date|\[object Object\])(?![\p{L}\p{N}_])/u;
 const NOTHING_HERE = 'People may think that there is nothing here, but the data failed to load.';
+const GAVE_UP = /time(d|-)? ?out|abort|cancel/i; // the page stopped waiting for its data
 const NOT_THE_PAGE = /failed to fetch|load failed|networkerror|hydrat/i; // failed requests, and timing in development
 
 const words = (lines: readonly string[]) => lines.flatMap((l) => l.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
@@ -68,8 +69,9 @@ const lostHalf = (lines: string[], seen: Seen, least: number) => { const gone = 
 function errorsOf(state: State, looks: Looks): PageError[] {
   const normal = new Set(looks.original!.errors.map((e) => e.text));
   return looks[state]!.errors.filter((e) => !normal.has(e.text) && !NOT_THE_PAGE.test(e.text)
-    // In Server error, a good page also logs or rejects a failed request. A mistake in the code is something else.
-    && (state !== 'error' || e.how === 'uncaught' || MISTAKES.test(e.name)));
+    // In Server error, a good page also logs or rejects a failed request, and in Slow one that took too long.
+    // A mistake in the code is something else.
+    && ((state !== 'error' && state !== 'slow') || MISTAKES.test(e.name) || (e.how === 'uncaught' && !(state === 'slow' && GAVE_UP.test(`${e.name} ${e.text}`)))));
 }
 
 function sameAs(view: Look, other: Look | undefined, original: Look): boolean {

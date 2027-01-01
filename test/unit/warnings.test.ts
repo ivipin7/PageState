@@ -101,6 +101,20 @@ test('a line that is different every time, such as "Updated 3 seconds ago", says
   expect([...said.empty].sort()).toEqual(['Looks the same as Empty', 'Says “You have no orders yet”, like Empty']);
 });
 
+test('a page that waited too long in Slow did not crash', () => {
+  const late = (how: PageError['how'], name = 'AxiosError', text = 'timeout of 60000ms exceeded') => ({ errors: [mistake(how, name, text)] });
+  for (const lines of [slow.seen.lines, [...MENU, 'Your orders', 'This takes too long. Try again.'], ['Please wait']]) {
+    for (const how of ['logged', 'rejected', 'uncaught'] as const) {
+      expect(judge('slow', look(lines, late(how)))).toEqual([]);
+      expect(judge('slow', look(lines, late(how, 'TimeoutError', 'signal timed out')))).toEqual([]);
+      expect(judge('slow', look(lines, late(how, 'AbortError', 'signal is aborted without reason')))).toEqual([]);
+    }
+  }
+  // What is really wrong is still found: a mistake in the code, and a page with nothing on it.
+  for (const how of ['logged', 'rejected', 'uncaught'] as const) expect(judge('slow', look(['Tea shop'], { errors: [mistake(how)] }))[0]).toMatch(/^crashed: Crashed: Cannot read/);
+  expect(judge('slow', look([], { drawn: 0, ...late('uncaught') }))).toEqual(['blank: Blank page']);
+});
+
 test('blank, sent away, too wide, and words from the code', () => {
   expect(judge('slow', look([], { drawn: 0 }))).toEqual(['blank: Blank page']);
   expect(judge('slow', look([], { drawn: 1 }))).toEqual([]); // a spinner

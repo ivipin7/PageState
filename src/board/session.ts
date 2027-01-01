@@ -24,6 +24,8 @@ export interface View {
   changed: Map<string, string[]>;
   /** What a person can see, or null until the page is quiet. */
   seen: Seen | null;
+  /** Slow: what it showed while it waited, kept when the app stopped waiting. Until then it is the same as `seen`. */
+  waited: Seen | null;
   errors: PageError[];
   /** The user clicked or typed in this view. */
   touched: boolean;
@@ -41,7 +43,7 @@ export interface View {
   last: (Facts & { until: number }) | null;
 }
 /** What a view showed by itself, and what happened in it. */
-export type Facts = Pick<View, 'seen' | 'errors' | 'changed' | 'blocked'>;
+export type Facts = Pick<View, 'seen' | 'waited' | 'errors' | 'changed' | 'blocked'>;
 export type Phase = 'starting' | 'loading' | 'protecting' | 'simulating' | 'done' | 'stopped';
 /** `skip` are the fields that Missing data leaves alone, and `keepShort` the ones that Long text leaves alone. */
 export interface Choices { requests: Record<string, boolean>; skip: string[]; keepShort: string[] }
@@ -237,7 +239,7 @@ export class Session {
     frame.inert = true;
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
     frame.src = this.options.address;
-    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, errors: [], touched: false, tries: new Map(), readyAt: 0, loadingSince: performance.now(), pages: 0, answers: false, crashed: false, last: null };
+    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, waited: null, errors: [], touched: false, tries: new Map(), readyAt: 0, loadingSince: performance.now(), pages: 0, answers: false, crashed: false, last: null };
     // How often a page had said "ready" when the page before this one was there, and when the newest one loaded.
     let before = 0, atLoad = 0, loads = 0, isChecking = false;
     frame.addEventListener('load', async () => {
@@ -315,9 +317,11 @@ export class Session {
     }
     // Nothing to compare with, for example while Original is made again: what was said stays.
     if (!looks.original) return;
+    // The others are compared with a page that waits, also when the app stopped waiting in Slow and shows something else now.
+    const waited = facts.get('slow')?.waited, others: Looks = waited && looks.slow ? { ...looks, slow: { ...looks.slow, seen: waited } } : looks;
     for (const state of SIMULATED) {
       const view = this.views.get(state), isNow = !!view && !!looks[state] && !this.isReloading(view);
-      const judge = () => findWarnings(state, looks, () => findTexts(this.answers, this.choices, state));
+      const judge = () => findWarnings(state, state === 'slow' ? looks : others, () => findTexts(this.answers, this.choices, state));
       let found = judge();
       // The page came back after a crash, for example because the code was repaired. Its old errors say nothing now.
       if (isNow && view.crashed && !found.some(isCrash)) { view.errors.length = 0; found = judge(); }
@@ -346,14 +350,15 @@ export class Session {
     if (m.type === 'escape') { if (this.open === view.state) this.show(null); return; }
     if (m.type === 'ready') {
       this.timesReady.set(view, (this.timesReady.get(view) ?? 0) + 1);
-      if (view.quiet && !this.triesAgain(view)) view.last = { seen: view.seen, errors: view.errors, changed: new Map(view.changed), blocked: view.blocked, until: performance.now() + PATIENCE };
+      if (view.quiet && !this.triesAgain(view)) view.last = { seen: view.seen, waited: view.waited, errors: view.errors, changed: new Map(view.changed), blocked: view.blocked, until: performance.now() + PATIENCE };
       if (view.quiet) { view.loadingSince = performance.now(); view.pages = 0; }
       view.pages++;
-      view.ready = true; view.quiet = false; view.released = false; view.crashed = false; view.blocked = []; view.changed.clear(); view.errors = []; view.tries.clear(); view.readyAt = performance.now();
+      view.ready = true; view.quiet = false; view.released = false; view.crashed = false; view.blocked = []; view.changed.clear(); view.waited = null; view.errors = []; view.tries.clear(); view.readyAt = performance.now();
       if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: skippedIn(this.choices, view.state) });
     }
     else if (m.type === 'quiet') view.quiet = true;
     else if (m.type === 'seen') { this.look(view, m.seen, !view.quiet); }
+    else if (m.type === 'gave-up') { if (view.state === 'slow' && !view.released && !view.waited && !(view.touched && view.seen && view.seen.path !== m.seen.path)) view.waited = m.seen; }
     else if (m.type === 'error') view.errors.push(m.error);
     else if (m.type === 'touched') view.touched = true;
     else if (m.type === 'worker') void this.sawWorker();
@@ -361,7 +366,7 @@ export class Session {
     else if (m.type === 'changed') { view.changed.set(m.request, m.fields); if (view.state === 'error') view.tries.set(m.request, [...(view.tries.get(m.request) ?? []), performance.now()]); }
     else if (m.type === 'recorded') this.keep(m.answer, view.state);
     for (const w of [...this.waiting]) if (w.state === view.state && w.type === m.type) { this.waiting.splice(this.waiting.indexOf(w), 1); w.done(m); }
-    if (['ready', 'quiet', 'seen', 'error', 'changed', 'alive'].includes(m.type)) this.judge();
+    if (['ready', 'quiet', 'seen', 'gave-up', 'error', 'changed', 'alive'].includes(m.type)) this.judge();
     this.changedNow();
   }
   private keep(answer: Recorded, from: State) {
