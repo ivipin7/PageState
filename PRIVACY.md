@@ -27,11 +27,11 @@ In your browser only, and never synced:
 ## Your control
 
 - Close the board, and PageStates stops reading the page.
-- Remove the extension in your browser, Microsoft Edge or Google Chrome, under **Extensions > Manage extensions**, and everything it remembers is deleted. Open your app once after your last board first, so that no database copies are left.
+- Remove the extension in Microsoft Edge under **Extensions > Manage extensions**, and everything it remembers is deleted. Open your app once after your last board first, so that no database copies are left.
 
 ## What the data is used for
 
-Only for what you see on the board. The use of information received from Google APIs will adhere to the Chrome Web Store User Data Policy, including the Limited Use requirements.
+Only for what you see on the board. It is never used for anything else, never sold, and never passed on.
 
 ## If you send feedback
 

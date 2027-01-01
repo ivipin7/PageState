@@ -4,7 +4,7 @@ import { PRIVACY } from '../consent.ts';
 export const Welcome = ({ agree }: { agree: () => void }) => (
   <main class="welcome">
     <h1>Before your first board</h1>
-    <p>PageStates shows six live copies of your page. To do that, it reads the following, only on <code>localhost</code> and <code>127.0.0.1</code>, and only while a board is open:</p>
+    <p>PageStates shows six live copies of your page side by side, such as empty, slow or with a server error, so that you see what breaks. To do that, it reads the following, only on <code>localhost</code> and <code>127.0.0.1</code>, and only while a board is open:</p>
     <ul>
       <li><strong>Your page and the answers to its requests,</strong> to show each state and to point out problems.</li>
       <li><strong>Its cookies, storage and databases, which may include your login,</strong> so that the copies are signed in like your own tab.</li>
