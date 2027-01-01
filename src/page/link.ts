@@ -37,7 +37,7 @@ export type FromView =
   | { type: 'seen'; seen: Seen } // what a person can see, just before `quiet` and after every change
   | { type: 'error'; error: PageError }
   | { type: 'touched' } // the user clicked or typed in this view
-  | { type: 'alive' } // sent every second, so the board notices a freeze
+  | { type: 'alive' } // sent every second, so the board notices a freeze, and when the board asks
   | { type: 'escape' } // Esc was pressed, and the page did not use it
   | { type: 'worker' } // the app uses a service worker or a shared worker
   | { type: 'held'; notCopied: string[] } // Original holds new writes and has private storage
@@ -47,6 +47,7 @@ export type FromView =
 export type FromBoard =
   | { type: 'recording'; answers: Recorded[]; choices: Record<string, boolean>; skip: string[] }
   | { type: 'more'; answer: Recorded }
+  | { type: 'there' } // is a page of the app still in this view?
   | { type: 'hold' }
   | { type: 'clickable' }
   | { type: 'release' };

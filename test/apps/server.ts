@@ -108,10 +108,10 @@ document.body.replaceChildren();
 document.body.append(...data.map((o) => Object.assign(document.createElement('p'), { textContent: o.title.toUpperCase() + ' is in our shop' })));
 document.title = 'ready';`;
 
-export interface TestServer { origin: string; writes: string[]; reads: string[]; pages: string[]; close(): Promise<void> }
+export interface TestServer { origin: string; writes: string[]; reads: string[]; pages: string[]; /** Another page to send at an address, as if somebody changed the code. */ instead: Map<string, string>; close(): Promise<void> }
 
 export async function startServer(apps: Record<string, string> = {}): Promise<TestServer> {
-  const writes: string[] = [], reads: string[] = [], pages: string[] = [];
+  const writes: string[] = [], reads: string[] = [], pages: string[] = [], instead = new Map<string, string>();
   const bundles = new Map<string, string>();
   await Promise.all(Object.entries(apps).map(async ([name, code]) => {
     const r = await build({ stdin: { contents: code, loader: 'jsx', resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', define: { 'process.env.NODE_ENV': '"development"' }, logLevel: 'error' });
@@ -119,7 +119,7 @@ export async function startServer(apps: Record<string, string> = {}): Promise<Te
   }));
   let login = 0, isBuilt = false;
   const server: Server = createServer((q, r) => {
-    const path = q.url!.split('?')[0];
+    const asked = q.url!.split('?')[0], path = instead.get(asked) ?? asked;
     const send = (type: string, body: string, status = 200, more: Record<string, string> = {}) => { r.writeHead(status, { 'content-type': type, ...more }); r.end(body); };
     const json = (o: unknown, status = 200) => send('application/json', JSON.stringify(o), status);
     if (path === '/graphql') { let t = ''; q.on('data', (d) => (t += d)).on('end', () => { reads.push(`graphql ${/"operationName":"(\w+)/.exec(t)?.[1]}`); json({ data: { orders: ORDERS } }); }); return; }
@@ -152,5 +152,5 @@ export async function startServer(apps: Record<string, string> = {}): Promise<Te
   const both = createServer((q, r) => server.emit('request', q, r));
   const port = (server.address() as AddressInfo).port;
   await new Promise<void>((ok) => both.listen(port, '::1', ok).on('error', () => ok()));
-  return { origin: `http://localhost:${port}`, writes, reads, pages, close: async () => { server.closeAllConnections(); both.closeAllConnections(); server.close(); both.close(); } };
+  return { origin: `http://localhost:${port}`, writes, reads, pages, instead, close: async () => { server.closeAllConnections(); both.closeAllConnections(); server.close(); both.close(); } };
 }

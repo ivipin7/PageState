@@ -84,19 +84,21 @@ test('one part of the page that belongs to another state', () => {
 });
 
 test('a line that is different every time, such as "Updated 3 seconds ago", says nothing about a state', () => {
-  // Every way in which six views can show one of three times, or none.
-  const STATES = ['original', 'slow', 'empty', 'error', 'long', 'missing'] as const, rows = ROWS.flatMap(([a, b, c, d]) => [`${a} ${a}`, b, c, d]);
+  // Every way in which the four views that matter for Server error can show one of three times, or none.
+  const STATES = ['original', 'slow', 'empty', 'error'] as const;
   const failed = look([...MENU, 'Your orders', 'Your orders did not load. Try again.']);
+  const said = { failed: new Set<string>(), slow: new Set<string>(), empty: new Set<string>() };
   for (const time of [(n: number) => `Updated ${n} seconds ago`, (n: number) => `Last sync 19:42:0${n}`, (n: number) => `${n} visitors now`]) {
-    for (let way = 0; way < 4 ** 6; way++) {
+    for (let way = 0; way < 4 ** 4; way++) {
       const at = (o: Look, i: number): Look => { const n = Math.floor(way / 4 ** i) % 4; return n ? { ...o, seen: { ...o.seen, lines: [...o.seen.lines, time(n)] } } : o; };
-      const warningsFor = (error: Look) => { const looks = Object.fromEntries([original, slow, empty, error, look([...MENU, 'Your orders', ...rows]), look([...MENU, 'Your orders', ...rows])].map((o, i) => [STATES[i], at(o, i)])) as Looks; return findWarnings('error', looks, () => TEXTS).map((w) => w.text).join(); };
-      expect(warningsFor(failed)).toBe('');
-      // What is really wrong is still found.
-      expect(warningsFor(slow)).toMatch(/^(Looks the same as Slow|Still says “Loading orders…”, like Slow)$/);
-      expect(warningsFor(empty)).toMatch(/^(Looks the same as Empty|Says “You have no orders yet”, like Empty)$/);
+      const warningsFor = (error: Look) => { const looks = Object.fromEntries([original, slow, empty, error].map((o, i) => [STATES[i], at(o, i)])) as Looks; return findWarnings('error', looks, () => TEXTS).map((w) => w.text).join(); };
+      said.failed.add(warningsFor(failed)); said.slow.add(warningsFor(slow)); said.empty.add(warningsFor(empty));
     }
   }
+  expect([...said.failed]).toEqual(['']);
+  // What is really wrong is still found.
+  expect([...said.slow].sort()).toEqual(['Looks the same as Slow', 'Still says “Loading orders…”, like Slow']);
+  expect([...said.empty].sort()).toEqual(['Looks the same as Empty', 'Says “You have no orders yet”, like Empty']);
 });
 
 test('blank, sent away, too wide, and words from the code', () => {

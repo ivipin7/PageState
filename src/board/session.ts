@@ -33,7 +33,15 @@ export interface View {
   /** Since when it loads without being quiet once, and how many pages it loaded in that time. */
   loadingSince: number;
   pages: number;
+  /** The page said something since it loaded, so it belongs to the app. */
+  answers: boolean;
+  /** This page crashed since it loaded. */
+  crashed: boolean;
+  /** What the page before this one showed. It counts until this one is quiet too, so a reload does not take the result away. */
+  last: (Facts & { until: number }) | null;
 }
+/** What a view showed by itself, and what happened in it. */
+export type Facts = Pick<View, 'seen' | 'errors' | 'changed' | 'blocked'>;
 export type Phase = 'starting' | 'loading' | 'protecting' | 'simulating' | 'done' | 'stopped';
 /** `skip` are the fields that Missing data leaves alone, and `keepShort` the ones that Long text leaves alone. */
 export interface Choices { requests: Record<string, boolean>; skip: string[]; keepShort: string[] }
@@ -229,16 +237,23 @@ export class Session {
     frame.inert = true;
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
     frame.src = this.options.address;
-    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, errors: [], touched: false, tries: new Map(), readyAt: 0, loadingSince: performance.now(), pages: 0 };
-    let readyAtLastLoad = 0;
+    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, errors: [], touched: false, tries: new Map(), readyAt: 0, loadingSince: performance.now(), pages: 0, answers: false, crashed: false, last: null };
+    // How often a page had said "ready" when the page before this one was there, and when the newest one loaded.
+    let before = 0, atLoad = 0, loads = 0, isChecking = false;
     frame.addEventListener('load', async () => {
-      // Every page that the page script can reach has said "ready" by now. Another website never does.
+      const load = ++loads, times = () => this.timesReady.get(view) ?? 0;
+      // Two pages in one second, for example after saving twice: the check of the first one is not done yet.
+      if (isChecking) before = atLoad;
+      isChecking = true; atLoad = times(); view.answers = false;
+      this.send(state, { type: 'there' });
+      // A page that the page script can reach has answered by then. If it is too busy for that, it has said "ready". Another website never does.
       await wait(1_000);
-      const times = this.timesReady.get(view) ?? 0;
+      if (load !== loads) return;
+      isChecking = false;
       if (this.views.get(state) !== view || this.frozen) return;
-      view.gone = times === readyAtLastLoad; readyAtLastLoad = times;
+      view.gone = !view.answers && times() === before; before = times();
       if (view.gone) this.waiting = this.waiting.filter((w) => w.state !== state || (w.done(null), false));
-      this.changedNow();
+      this.judge(); this.changedNow();
     });
     this.views.set(state, view);
     this.lastSeen.delete(state); this.warnings.delete(state);
@@ -267,13 +282,18 @@ export class Session {
   }
 
   // ---------------------------------------------------------------- what stands out
-  /** Server error, while the app is still trying its requests again. */
-  isTrying(state: State): boolean {
-    const view = this.views.get(state), now = performance.now();
-    return state === 'error' && !!view?.ready && !view.gone && now - view.readyAt < PATIENCE && [...view.tries.values()].some((t) => isStillTrying(t, now));
+  private triesAgain(view: View): boolean {
+    const now = performance.now();
+    return view.state === 'error' && view.ready && !view.gone && now - view.readyAt < PATIENCE && [...view.tries.values()].some((t) => isStillTrying(t, now));
   }
+  /** The page loaded again, and the new one is not quiet yet. Until then, or for a while at most, the last result stays. */
+  isReloading(v: View): boolean { return !!v.last && !v.gone && !v.quiet && performance.now() < v.last.until; }
+  /** What counts for a view now. Original is what all others are compared with, so there the last result counts until a new one comes. */
+  get facts(): Map<State, Facts> { return new Map([...this.views].map(([state, v]) => [state, v.last && (this.isReloading(v) || (state === 'original' && !v.quiet)) ? v.last : v])); }
+  /** Server error, while the app is still trying its requests again. */
+  isTrying(state: State): boolean { const view = this.views.get(state); return !!view && this.triesAgain(view) && !this.isReloading(view); }
   /** A slow app may still be loading a view when the board has started all of them. */
-  get isLoading() { return [...this.views.values()].some((v) => v.state !== 'original' && !v.quiet && !v.gone && !this.isRestless(v)); }
+  get isLoading() { return [...this.views.values()].some((v) => v.state !== 'original' && !v.quiet && !v.gone && !this.isRestless(v) && !this.isReloading(v)); }
   /** The page loads itself again and again, or never finishes. The board does not wait for it, and can't judge it. */
   isRestless(v: View): boolean { return !v.quiet && !v.gone && performance.now() - v.loadingSince > (v.pages > 1 ? PATIENCE : LONGEST_LOAD); }
   /** Every view can be judged now. */
@@ -281,20 +301,27 @@ export class Session {
   private waitedFor = '';
   /** Some things change only because time passes. */
   private lookForTries() {
-    const now = [this.isTrying('error'), ...[...this.views.values()].map((v) => this.isRestless(v))].join();
+    const now = [this.isTrying('error'), ...[...this.views.values()].flatMap((v) => [this.isRestless(v), this.isReloading(v)])].join();
     if (now === this.waitedFor) return;
     this.waitedFor = now; this.judge(); this.changedNow();
   }
   private judge() {
-    const looks: Looks = {};
+    const looks: Looks = {}, { facts } = this;
     // A view that got no answer to something new may be broken because of PageStates, not because of the app.
     // So it gets no warning, and no other view is compared with it.
-    for (const [state, v] of this.views) if (v.quiet && !v.gone && v.seen && !this.isTrying(state)) looks[state] = { seen: v.seen, errors: v.errors, changed: !askedForMore(this.views, state).length && ([...v.changed.values()].some((fields) => fields.length) || (v.changed.size > 0 && (state === 'slow' || state === 'error'))) };
+    for (const [state, v] of this.views) {
+      const { seen, errors, changed } = facts.get(state)!;
+      if (seen && (state === 'original' || (!v.gone && (v.quiet || this.isReloading(v)) && !this.isTrying(state)))) looks[state] = { seen, errors, changed: !askedForMore(facts, state).length && ([...changed.values()].some((fields) => fields.length) || (changed.size > 0 && (state === 'slow' || state === 'error'))) };
+    }
+    // Nothing to compare with, for example while Original is made again: what was said stays.
+    if (!looks.original) return;
     for (const state of SIMULATED) {
+      const view = this.views.get(state), isNow = !!view && !!looks[state] && !this.isReloading(view);
       const judge = () => findWarnings(state, looks, () => findTexts(this.answers, this.choices, state));
       let found = judge();
       // The page came back after a crash, for example because the code was repaired. Its old errors say nothing now.
-      if (looks[state] && !found.some(isCrash) && this.warnings.get(state)?.some(isCrash)) { this.views.get(state)!.errors.length = 0; found = judge(); }
+      if (isNow && view.crashed && !found.some(isCrash)) { view.errors.length = 0; found = judge(); }
+      if (isNow) { view.crashed = found.some(isCrash); view.last = null; }
       if (found.length) this.warnings.set(state, found); else this.warnings.delete(state);
     }
   }
@@ -313,13 +340,16 @@ export class Session {
     const m = view && e.origin === this.site.origin ? readMessage(e.data, this.code, view.state) : null;
     if (!view || !m) return;
     this.lastSeen.set(view.state, performance.now());
-    if (m.type === 'alive') return;
+    view.answers = true;
+    if (m.type === 'alive' && !view.gone) return;
+    view.gone = false;
     if (m.type === 'escape') { if (this.open === view.state) this.show(null); return; }
     if (m.type === 'ready') {
       this.timesReady.set(view, (this.timesReady.get(view) ?? 0) + 1);
+      if (view.quiet && !this.triesAgain(view)) view.last = { seen: view.seen, errors: view.errors, changed: new Map(view.changed), blocked: view.blocked, until: performance.now() + PATIENCE };
       if (view.quiet) { view.loadingSince = performance.now(); view.pages = 0; }
       view.pages++;
-      view.ready = true; view.gone = false; view.quiet = false; view.released = false; view.blocked = []; view.changed.clear(); view.errors = []; view.tries.clear(); view.readyAt = performance.now();
+      view.ready = true; view.quiet = false; view.released = false; view.crashed = false; view.blocked = []; view.changed.clear(); view.errors = []; view.tries.clear(); view.readyAt = performance.now();
       if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: skippedIn(this.choices, view.state) });
     }
     else if (m.type === 'quiet') view.quiet = true;
@@ -331,7 +361,7 @@ export class Session {
     else if (m.type === 'changed') { view.changed.set(m.request, m.fields); if (view.state === 'error') view.tries.set(m.request, [...(view.tries.get(m.request) ?? []), performance.now()]); }
     else if (m.type === 'recorded') this.keep(m.answer, view.state);
     for (const w of [...this.waiting]) if (w.state === view.state && w.type === m.type) { this.waiting.splice(this.waiting.indexOf(w), 1); w.done(m); }
-    if (['ready', 'quiet', 'seen', 'error', 'changed'].includes(m.type)) this.judge();
+    if (['ready', 'quiet', 'seen', 'error', 'changed', 'alive'].includes(m.type)) this.judge();
     this.changedNow();
   }
   private keep(answer: Recorded, from: State) {

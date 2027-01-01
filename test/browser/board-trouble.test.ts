@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import type { Page } from 'playwright-core';
 import { startServer, type TestServer } from '../apps/server.ts';
-import { clickIn, forgetChoices, openApp, openBoard, says, sleep, startBrowser, text, warnings, type Browser } from './harness.ts';
+import { clickIn, forgetChoices, openApp, openBoard, ready, says, sleep, startBrowser, text, warnings, type Browser } from './harness.ts';
 
 let b: Browser, server: TestServer;
 beforeAll(async () => { [b, server] = await Promise.all([startBrowser(), startServer()]); });
@@ -34,6 +34,11 @@ test('new tabs and other websites', async () => {
   await page.getByRole('button', { name: 'Reload view' }).click();
   await board.until('done');
   expect(await text(board.view('long'))).toContain('Blue ceramic mug Blue ceramic mug');
+  // Also when it leaves right after it loaded again, in the same second.
+  await board.view('long').evaluate(() => { document.title = 'old'; setTimeout(() => location.reload()); });
+  await ready(board.view('long'));
+  await board.view('long').evaluate(() => { setTimeout(() => document.querySelector<HTMLElement>('#away')!.click()); });
+  await says(page, 'This view left your app.');
 });
 
 test('an app that is not running, and pages that cannot be shown', async () => {

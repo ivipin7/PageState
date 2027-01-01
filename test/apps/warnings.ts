@@ -7,10 +7,21 @@ const show = (el) => createRoot(document.getElementById('root')).render(el);
 const MENU = 'Home Orders Customers Products Reports Discounts Messages Reviews Team Billing Settings Help'.split(' ');
 class Boundary extends React.Component { state = {}; static getDerivedStateFromError(error) { return { error }; } render() { return this.state.error ? <p>Something went wrong here</p> : this.props.children; } }
 `;
+// The address is different in each view, or the browser would load the pictures one after the other.
+const PICTURES = `document.body.insertAdjacentHTML('beforeend', '<p>Orders</p><img alt="" src="/api/unhurried?' + Math.random() + '">'); document.title = 'ready';`;
+
 export const WARNING_APPS = {
   // A missing city stops the whole page.
   crash: `${REACT} function App() { const [orders, set] = useState(null); useEffect(() => { load().then(set, () => set([])).finally(done); }, []); return <><h1>Orders</h1>{orders ? <ul>{orders.map((o) => <li key={o.id}>{o.title} from {o.seller.city.toUpperCase()}</li>)}</ul> : <p>Loading orders…</p>}</>; } show(<App />);`,
-  // The same, but inside an error boundary and next to a big menu.
+  // A mistake in the code makes it load itself again, for ever.
+  endless: `document.title = 'ready'; setTimeout(() => location.reload(), 600);`,
+  // A picture comes late, so there is time between the start of the page and its load event.
+  pictures: PICTURES,
+  // The same, but 0.8 seconds after that event it loads itself again.
+  hurried: `${PICTURES} addEventListener('load', () => setTimeout(() => location.reload(), 800));`,
+  // The same page after somebody repaired the code.
+  repaired: `${REACT} function App() { const [orders, set] = useState(null), [failed, fail] = useState(false); useEffect(() => { load().then(set, () => fail(true)).finally(done); }, []); return <><h1>Orders</h1>{failed ? <p>Your orders did not load. Try again later.</p> : orders ? orders.length ? <ul>{orders.map((o) => <Row key={o.id} o={o} />)}</ul> : <p>No orders yet</p> : <p>Loading orders…</p>}</>; } show(<App />);`,
+  // A crash, but inside an error boundary and next to a big menu.
   boundary: `${REACT} function Main() { const [orders, set] = useState(null); useEffect(() => { load().then(set, () => set([])).finally(done); }, []); return orders ? <ul>{orders.map((o) => <li key={o.id}>{o.title} from {o.seller.city.toUpperCase()}</li>)}</ul> : <p>Loading orders…</p>; }
     show(<>{MENU.map((m) => <p key={m}>{m}</p>)}<Boundary><Main /></Boundary></>);`,
   // React Query tries a failed request three more times, for about 7 seconds. Then this page says so, as it should.
@@ -34,7 +45,9 @@ export const WARNING_APPS = {
     function App() { const [orders, set] = useState(null), [failed, fail] = useState(false), withEmpty = location.search === '?empty'; useEffect(() => { load().then(set, () => fail(true)).finally(done); }, []);
     return <>{(failed || (withEmpty ? orders?.length === 0 : !orders)) && <Chooser />}<h1>Orders</h1>{failed ? <p>Your orders did not load. Try again later.</p> : !orders ? <p>Loading orders…</p> : orders.length ? <ul>{orders.map((o) => <Row key={o.id} o={o} />)}</ul> : <p>No orders yet</p>}</>; } show(<App />);`,
   // After an error it loads itself again, for ever, and never shows anything for long.
-  again: `${REACT} function App() { const [orders, set] = useState(null); useEffect(() => { load().then(set, () => setTimeout(() => location.reload(), 1200)).finally(done); }, []); return <><h1>Orders</h1>{orders ? orders.length ? <ul>{orders.map((o) => <Row key={o.id} o={o} />)}</ul> : <p>No orders yet</p> : <p>Loading orders…</p>}</>; } show(<App />);`,
+  again: `${REACT} function App() { const [orders, set] = useState(null); useEffect(() => { load().then(set, () => setTimeout(() => location.reload(), 600)).finally(done); }, []); return <><h1>Orders</h1>{orders ? orders.length ? <ul>{orders.map((o) => <Row key={o.id} o={o} />)}</ul> : <p>No orders yet</p> : <p>Loading orders…</p>}</>; } show(<App />);`,
+  // The same, but it waits long enough between two tries that each page can be judged.
+  retry: `${REACT} function App() { const [orders, set] = useState(null); useEffect(() => { load().then(set, () => setTimeout(() => location.reload(), 2500)).finally(done); }, []); return <><h1>Orders</h1>{orders ? orders.length ? <ul>{orders.map((o) => <Row key={o.id} o={o} />)}</ul> : <p>No orders yet</p> : <p>Loading orders…</p>}</>; } show(<App />);`,
   // Goes to the login page after any error.
   strict: `${REACT} function App() { const [orders, set] = useState(null), [path, go] = useState(location.pathname); useEffect(() => { load().then(set, () => { history.pushState({}, '', '/login'); go('/login'); }).finally(done); }, []); window.browse = () => { history.pushState({}, '', '/orders/1'); go('/orders/1'); };
     return path === '/login' ? <p>Please sign in</p> : <><h1>Orders</h1><button id="first" onClick={() => window.browse()}>First order</button>{path === '/orders/1' ? <p>One order only</p> : orders ? <ul>{orders.map((o) => <Row key={o.id} o={o} />)}</ul> : <p>Loading orders…</p>}</>; } show(<App />);`,
