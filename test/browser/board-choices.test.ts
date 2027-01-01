@@ -71,3 +71,19 @@ test('a field can be left out of Long text, apart from Missing data', async () =
   await page.getByRole('button', { name: 'Longer fields (1)' }).waitFor();
   await page.getByRole('button', { name: 'Emptied fields (2)' }).waitFor();
 });
+
+test('feedback opens the form with the versions filled in, and with nothing about the page', async () => {
+  const asked: { url: string; referer?: string }[] = [];
+  await b.ctx.route('https://github.com/**', (r) => { asked.push({ url: r.request().url(), referer: r.request().headers().referer }); return r.fulfill({ contentType: 'text/html', body: 'the form' }); });
+  const board = await open('/fetch?customer=42');
+  const [form] = await Promise.all([b.ctx.waitForEvent('page'), board.page.getByRole('link', { name: 'Send feedback' }).click()]);
+  await form.getByText('the form').waitFor();
+  expect(asked).toHaveLength(1);
+  expect(asked[0].referer).toBeUndefined();
+  const { origin, pathname, searchParams } = new URL(asked[0].url);
+  expect([origin + pathname, [...searchParams.keys()]]).toEqual(['https://github.com/ivipin7/PageState/issues/new', ['template', 'version']]);
+  expect(searchParams.get('version')).toMatch(/^PageStates \d+\.\d+\.\d+, (Edge|Chrome) \d+, \w+$/);
+  expect(await form.evaluate(() => opener)).toBe(null);
+  expect(await board.page.evaluate(() => (globalThis as any).session.phase)).toBe('done');
+  await b.ctx.unroute('https://github.com/**');
+});

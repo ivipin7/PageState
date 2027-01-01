@@ -62,6 +62,8 @@ main { --view: max(300px, (100dvh - 250px) * .8); display: grid; grid-template-c
 .sign { width: 14px; height: 14px; margin-inline-end: 6px; vertical-align: -2px; fill: var(--mark); stroke: var(--paper); stroke-width: 2; stroke-linecap: round; }
 .sign circle { stroke: none; }
 .base { margin-block-start: auto; padding-block: 10px 12px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; color: var(--soft); font-size: 13px; }
+.base a { color: inherit; margin-block: -3px; padding-block: 3px; }
+.base a:hover { color: var(--ink); }
 
 /* ---- one view at full size */
 .is-open#board { height: 100dvh; padding-inline: 0; }

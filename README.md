@@ -91,6 +91,12 @@ It can't do these things yet:
 
 Not tested yet: macOS, apps that already use Mock Service Worker, and live code updates in every framework.
 
+## Feedback
+
+Click **Send feedback** at the bottom of the board, or open a [new issue](https://github.com/ivipin7/PageState/issues/new?template=feedback.yml). A wrong warning is worth reporting too. Everyone can read the issues, so leave out passwords and real customer data.
+
+[CHANGELOG.md](CHANGELOG.md) lists what is new in each version.
+
 ## Work on it
 
 ```sh

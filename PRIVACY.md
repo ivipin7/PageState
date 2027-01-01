@@ -33,6 +33,10 @@ In your browser only, and never synced:
 
 Only for what you see on the board. The use of information received from Google APIs will adhere to the Chrome Web Store User Data Policy, including the Limited Use requirements.
 
+## If you send feedback
+
+**Send feedback** at the bottom of the board opens a form on GitHub. Opening it tells GitHub the version of PageStates, and the name and version of your browser and system, so that you don't have to look them up. Nothing about your page goes along. You write the rest yourself, and everyone can read what you submit.
+
 ## Questions and changes
 
 Ask in the [issues of this repository](https://github.com/ivipin7/PageState/issues). If PageStates ever handles data differently, this page changes first, its history shows what changed, and the extension asks for your agreement again.
