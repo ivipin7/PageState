@@ -8,7 +8,7 @@ Your app still makes its own requests while it runs on the board, as it does in 
 
 ## What it reads
 
-Only when you click the PageStates icon, only on `localhost` and `127.0.0.1`, and only while a board is open:
+The first time, PageStates shows what it reads and asks for your agreement. Before you agree, it knows only the address of the page you clicked it on. After that, it reads only when you click the PageStates icon, only on `localhost` and `127.0.0.1`, and only while a board is open:
 
 | What | Why | How long it is kept |
 |---|---|---|
@@ -21,7 +21,7 @@ Only when you click the PageStates icon, only on `localhost` and `127.0.0.1`, an
 In your browser only, and never synced:
 
 - the requests and fields that you switched on or off, by name, for each `localhost` address
-- that you have seen the introduction
+- that you agreed to the first screen, and have seen the introduction
 - that an address may still have database copies to delete
 
 ## Your control
@@ -29,6 +29,14 @@ In your browser only, and never synced:
 - Close the board, and PageStates stops reading the page.
 - Remove the extension in Microsoft Edge under **Extensions > Manage extensions**, and everything it remembers is deleted. Open your app once after your last board first, so that no database copies are left.
 
+## What the data is used for
+
+Only for what you see on the board. It is never used for anything else, never sold, and never passed on.
+
+## If you send feedback
+
+**Send feedback** at the bottom of the board opens a form on GitHub. Opening it tells GitHub the version of PageStates, and the name and version of your browser and system, so that you don't have to look them up. Nothing about your page goes along. You write the rest yourself, and everyone can read what you submit.
+
 ## Questions and changes
 
-Ask in the [issues of this repository](https://github.com/ivipin7/PageState/issues). If PageStates ever handles data differently, this page changes first, and its history shows what changed.
+Ask in the [issues of this repository](https://github.com/ivipin7/PageState/issues). If PageStates ever handles data differently, this page changes first, its history shows what changed, and the extension asks for your agreement again.

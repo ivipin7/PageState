@@ -53,7 +53,7 @@ npm run build
 
 1. Open `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode**.
 2. Click **Load unpacked** and choose the `dist` folder.
-3. Open your app on `localhost` and click the PageStates icon.
+3. Open your app on `localhost` and click the PageStates icon. The first time, it shows what it reads and asks if you agree.
 
 No app at hand? Run `npm run demo` and open http://localhost:4600. Its four mistakes are marked in [demo/page.html](demo/page.html).
 
@@ -90,6 +90,12 @@ It can't do these things yet:
 - Notice text that runs over other text, or a crash inside a web component. You have to spot those yourself.
 
 Not tested yet: macOS, apps that already use Mock Service Worker, and live code updates in every framework.
+
+## Feedback
+
+Click **Send feedback** at the bottom of the board, or open a [new issue](https://github.com/ivipin7/PageState/issues/new?template=feedback.yml). A wrong warning is worth reporting too. Everyone can read the issues, so leave out passwords and real customer data.
+
+[CHANGELOG.md](CHANGELOG.md) lists what is new in each version.
 
 ## Work on it
 

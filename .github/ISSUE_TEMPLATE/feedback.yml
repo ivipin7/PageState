@@ -1,0 +1,37 @@
+name: Feedback
+description: Something in PageStates is wrong, confusing or missing
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everyone can read what you write here.** Please leave out passwords, names of customers, and pictures with real data.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is it about?
+      options:
+        - A warning that is wrong, or one that is missing
+        - A view that does not show what it should
+        - A board that does not start, or stops
+        - My own tab, my login or my data changed
+        - An idea
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Name the view, such as Slow or Missing data, and copy the words of the warning if there was one.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: What is your app made with?
+      description: For example React with axios, or Vue with fetch.
+  - type: input
+    id: version
+    attributes:
+      label: Your versions
+      description: Filled in when you click "Send feedback" on the board. Otherwise, write the versions of PageStates and of your browser.

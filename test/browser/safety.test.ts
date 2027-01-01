@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { startServer, type TestServer } from '../apps/server.ts';
-import { openApp, openBoard, says, sleep, startBrowser, type Browser } from './harness.ts';
+import { forgetChoices, openApp, openBoard, says, sleep, startBrowser, type Browser } from './harness.ts';
 
 let b: Browser, server: TestServer;
 beforeAll(async () => { [b, server] = await Promise.all([startBrowser(), startServer()]); });
@@ -86,6 +86,7 @@ test('the board works under any extension ID, because each store gives its own',
   expect(JSON.parse(readFileSync('dist/manifest.json', 'utf8'))).not.toHaveProperty('key'); // a store may refuse it
   const dir = mkdtempSync(join(tmpdir(), 'pagestates-copy-')); cpSync('dist', dir, { recursive: true });
   const id = await b.load(dir); expect(id).not.toBe(b.id);
+  await forgetChoices({ ctx: b.ctx, id });
   const url = `${server.origin}/fetch`, user = await openApp(b, url);
   const board = await openBoard({ ...b, id }, url);
   expect(await board.page.evaluate(() => [...(globalThis as any).session.views.keys()])).toHaveLength(6);

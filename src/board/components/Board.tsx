@@ -1,6 +1,7 @@
 // The whole screen: six small views, or one at full size.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { STATES, type State } from '../../core/states.ts';
+import { feedbackLink } from '../feedback.ts';
 import { findRequests } from '../found.ts';
 import type { Session } from '../session.ts';
 import { ALL_OFF, INTRO, isCounted, list, LOGIN_RAN_OUT, MEANS, NAMES, NO_REQUESTS, noteFor, progress, WORKER } from '../text.ts';
@@ -80,6 +81,7 @@ export function Board({ session, boxes, watch }: { session: Session; boxes: Map<
       <footer class="base">
         <p>{session.isProtected ? 'Saving is blocked on this board.' : 'Saving is not blocked yet.'} Your data stays on this computer.</p>
         {blocked.length > 0 && <p id="blocked">Not sent from this view: {list(blocked)}</p>}
+        <a id="feedback" href={feedbackLink(chrome.runtime.getManifest().version, navigator.userAgent)} target="_blank" rel="noreferrer">Send feedback</a>
       </footer>
     </div>
   );
