@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import type { State } from '../../src/core/states.ts';
 import type { Recorded } from '../../src/core/match.ts';
 import { askedForMore, findFields, findRequests, findTexts } from '../../src/board/found.ts';
-import { noteFor } from '../../src/board/text.ts';
+import { noteFor, progress } from '../../src/board/text.ts';
 
 const answer = (method: string, path: string, data: unknown, more: Partial<Recorded> = {}): Recorded => ({ method, url: `http://localhost:3000${path}`, body: null, status: 200, statusText: 'OK', headers: [], text: data === null ? null : JSON.stringify(data), ...more }) as Recorded;
 const none = { requests: {}, skip: [], keepShort: [] };
@@ -38,13 +38,18 @@ test('texts: the values that a state changed', () => {
 
 test('a view says the most important thing only', () => {
   const view = (state: State, more: object = {}) => ({ state, ready: true, quiet: true, gone: false, released: false, blocked: [], changed: new Map([['GET /api/people', ['people[].name']]]), ...more });
-  const say = (state: State, more: object = {}, session: object = {}, original: object = {}) => noteFor({ open: null, isProtected: true, isTrying: () => false, isRestless: () => false, without: [], views: new Map([['original', view('original', original)], [state, view(state, state === 'original' ? { ...original, ...more } : more)]]), ...session } as any, state)?.text ?? null;
+  const say = (state: State, more: object = {}, session: object = {}, original: object = {}) => {
+    const views = new Map([['original', view('original', original)], [state, view(state, state === 'original' ? { ...original, ...more } : more)]]);
+    return noteFor({ open: null, isProtected: true, isTrying: () => false, isRestless: () => false, isReloading: () => false, without: [], views, facts: views, ...session } as any, state)?.text ?? null;
+  };
   const save = (what: string, early: boolean, byUser = !early) => ({ what, why: 'It may change data', missed: true, early, byUser });
   expect(say('long')).toBe(null);
   expect(say('original', {}, { open: 'original', isProtected: false })).toBe('One moment. Saving is not blocked yet.');
   expect(say('long', { blocked: [save('POST /a', false), save('POST /b', false)] })).toBe('Not sent: POST /b');
   expect(say('empty', { changed: new Map() })).toBe('This page has no lists, so Empty changes nothing here.');
   expect(say('empty', { changed: new Map(), quiet: false })).toBe(null);
+  // While a page loads again, what was said about it stays.
+  expect(say('empty', { quiet: false }, { isReloading: () => true, facts: new Map([['original', view('original')], ['empty', view('empty', { changed: new Map() })]]) })).toBe('This page has no lists, so Empty changes nothing here.');
   expect(say('error', { changed: new Map() })).toBe(null); // an error needs nothing to change
   expect(say('long', { ready: false, gone: true })).toBe('Could not simulate this state.');
   expect(say('long', { gone: true, changed: new Map() })).toBe('This view left your app.');
@@ -62,6 +67,17 @@ test('a view says the most important thing only', () => {
   expect(say('original', { blocked: [worker] })).toBe('This app uses a web worker, which is stopped here.');
   expect(say('original', { blocked: [worker, save('POST /a', false)] })).toBe('Not sent: POST /a');
   expect(say('long', { blocked: [worker] })).toBe(null);
+});
+
+test('the board says so when it could not check every view', () => {
+  const say = (more: object = {}, found: object[] = []) => {
+    const views = new Map(['original', 'empty'].map((state) => [state, { state, quiet: true, gone: false, changed: new Map([['GET /api/people', ['people']]]), ...(state === 'empty' ? more : {}) }]));
+    return progress({ phase: 'done', isLoading: false, isSettled: true, isRestless: (v: any) => !v.quiet, isReloading: () => false, without: [], views, facts: views, warnings: new Map([['empty', found]]) } as any);
+  };
+  expect(say()).toContain('Nothing stood out.');
+  expect(say({}, [{ kind: 'blank' }])).toBe('1 thing to look at');
+  expect(say({ quiet: false })).toContain('Not every view could be checked.'); // loads itself again and again
+  expect(say({ gone: true })).toContain('Not every view could be checked.'); // left the app
 });
 
 test('only a missing answer makes a view doubtful, not a report that was blocked', () => {

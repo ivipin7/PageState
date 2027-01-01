@@ -35,6 +35,7 @@ function run(state: State, code: string, wasPrivate: boolean, board: string) {
     else if (m.type === 'release') engine.release();
     else if (m.type === 'clickable') engine.protect();
     else if (m.type === 'hold') void hold();
+    else if (m.type === 'there') tell({ type: 'alive' });
   }, true);
 
   async function hold() {

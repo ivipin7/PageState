@@ -52,7 +52,7 @@ export function Card({ session, state, boxes, dimmed }: { session: Session; stat
   // At full size, the note is already above the page.
   const waiting = (!full && note?.text) || (!view ? (note ? '' : 'Waiting for its turn') : view.gone ? '' : `Loading ${NAMES[state]}…`);
   return (
-    <section id={`card-${state}`} class={`card${full ? ' full' : ''}${dimmed || (view && changedNothing(view)) ? ' dimmed' : ''}`} inert={other} role={full ? 'tabpanel' : undefined} aria-labelledby={full ? `tab-${state}` : `name-${state}`}>
+    <section id={`card-${state}`} class={`card${full ? ' full' : ''}${dimmed || (view && changedNothing(session, view)) ? ' dimmed' : ''}`} inert={other} role={full ? 'tabpanel' : undefined} aria-labelledby={full ? `tab-${state}` : `name-${state}`}>
       {!full && <header><Glyph state={state} /><h2 id={`name-${state}`}>{NAMES[state]}</h2><p>{MEANS[state]}</p></header>}
       <div class="stage">
         <Box state={state} full={full} boxes={boxes} />

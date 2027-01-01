@@ -31,8 +31,8 @@ export const RESTLESS = 'This view keeps loading, so it could not be checked.';
 export const NOT_YET = 'One moment. Saving is not blocked yet.';
 
 /** True when a view that should differ from Original had nothing to change. */
-export function changedNothing(view: View): boolean {
-  return view.quiet && view.state in NOTHING && ![...view.changed.values()].some((fields) => fields.length);
+export function changedNothing(session: Session, view: View): boolean {
+  return (view.quiet || session.isReloading(view)) && view.state in NOTHING && ![...session.facts.get(view.state)!.changed.values()].some((fields) => fields.length);
 }
 
 export type Fix = 'reload' | 'bring-back';
@@ -49,9 +49,9 @@ export function noteFor(session: Session, state: State): Note | null {
   const last = view.blocked.at(-1);
   if (last?.what === 'New tab') return { text: 'Not opened. A new tab would be your real app.' };
   // Before "nothing to change": without an answer, nobody knows what the page has.
-  const asked = askedForMore(session.views, state);
+  const asked = askedForMore(session.facts, state);
   if (asked.length) return { text: 'This view asked for something new, so part of it may look wrong.', detail: list(asked) };
-  if (changedNothing(view)) return { text: NOTHING[state]! };
+  if (changedNothing(session, view)) return { text: NOTHING[state]! };
   if (session.isTrying(state)) return { text: 'Still trying…', detail: 'The app asks again before it gives up.' };
   // Only what the user did. Many pages also send small reports by themselves.
   const saved = view.blocked.findLast((b) => b.byUser);
@@ -62,7 +62,7 @@ export function noteFor(session: Session, state: State): Note | null {
 export const list = (all: string[]) => [...new Set(all)].join(', ');
 
 export function progress(session: Session): string {
-  const ready = [...session.views.values()].filter((v) => v.quiet && v.state !== 'original').length;
+  const ready = [...session.views.values()].filter((v) => (v.quiet || session.isReloading(v)) && v.state !== 'original').length;
   const loading = `Loading the other views: ${ready} of ${5 - session.without.length}`;
   switch (session.phase) {
     case 'starting': return session.takesLong ? TAKES_LONG : 'Starting…';
@@ -77,8 +77,8 @@ export function progress(session: Session): string {
 /** Things to look at. "No effect" only informs. */
 export const isCounted = (w: Warning) => w.kind !== 'no-effect';
 function summary(session: Session): string {
-  if (![...session.views.values()].some((v) => v.changed.size)) return 'Ready';
+  if (![...session.facts.values()].some((f) => f.changed.size)) return 'Ready';
   const count = [...session.warnings.values()].flat().filter(isCounted).length;
-  if (!count && [...session.views.values()].some((v) => v.state !== 'original' && session.isRestless(v))) return 'Not every view could be checked. Look through the views yourself.';
+  if (!count && [...session.views.values()].some((v) => (v.state !== 'original' || !v.seen) && (v.gone || session.isRestless(v)))) return 'Not every view could be checked. Look through the views yourself.';
   return count ? `${count} ${count === 1 ? 'thing' : 'things'} to look at` : 'Nothing stood out. Look through the views yourself: only you know if they are right.';
 }
