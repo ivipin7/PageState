@@ -23,6 +23,11 @@ test.each(['error', 'original'] as const)('the other views follow %s to a sectio
   expect(t.server.writes).toEqual([]);
 });
 
+test('a click that leads nowhere does not offer to bring the others', async () => {
+  const { board } = await t.after('/', 'Settings');
+  for (const s of ['original', 'long'] as const) { await clickAt(board, s, 'h1', false); expect(await bring(board.page).count(), s).toBe(0); }
+});
+
 test('the other views follow to another address', async () => {
   const { board } = await t.after('/');
   await clickAt(board, 'missing', 'nav > :nth-child(6)', false); // Help

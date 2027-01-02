@@ -493,7 +493,7 @@ export class Session {
     else if (m.type === 'quiet') { view.quiet = true; view.home ??= view.where; }
     else if (m.type === 'seen' || m.type === 'arrived') {
       if (view.state === 'original') this.newest = m.seen;
-      if (m.type === 'arrived') view.lost = m.missing;
+      if (m.type === 'arrived') { view.lost = m.missing; view.home = view.where; }
       this.look(view, m.seen, !view.quiet);
     }
     else if (m.type === 'where') {
