@@ -4,6 +4,7 @@ import { Engine } from './engine.ts';
 import { isolate, MARK } from './isolate.ts';
 import { onOurBoard, readName, writeName, type FromBoard, type FromView } from './link.ts';
 import { installNetwork } from './network.ts';
+import { Trail } from './steps.ts';
 import { watchPage } from './watch.ts';
 
 const viewAbove = (() => { try { return window.parent === window ? null : (window.parent as any)[MARK]; } catch { return null; } })();
@@ -30,12 +31,14 @@ function run(state: State, code: string, wasPrivate: boolean, board: string) {
     if (e.origin !== board || e.data?.code !== code) return;
     e.stopImmediatePropagation(); // the page never sees these
     const m = e.data as FromBoard;
-    if (m.type === 'recording') engine.receive(m.answers, m.choices, m.skip);
+    if (m.type === 'recording') { engine.receive(m.answers, m.choices, m.skip); watch.go(m.steps); }
     else if (m.type === 'more') engine.recording.add(m.answer);
     else if (m.type === 'release') engine.release();
     else if (m.type === 'clickable') engine.protect();
     else if (m.type === 'hold') void hold();
     else if (m.type === 'there') tell({ type: 'alive' });
+    else if (m.type === 'go' && engine.protectedNow) watch.go(m.steps, m.patience); // never while something could still be saved
+    else if (m.type === 'here') watch.here(m.steps);
   }, true);
 
   async function hold() {
@@ -55,5 +58,6 @@ function run(state: State, code: string, wasPrivate: boolean, board: string) {
 
   tell({ type: 'ready', state });
   setInterval(() => tell({ type: 'alive' }), 1000);
-  watchPage(engine, tell);
+  const trail: Trail = new Trail(() => tell({ type: 'where', where: trail.where }));
+  const watch = watchPage(engine, trail, tell);
 }

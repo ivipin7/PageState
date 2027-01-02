@@ -44,7 +44,8 @@ export function findTexts(answers: readonly Recorded[], choices: Choices, state:
 
 /** What a view asked for while it loaded, and got no real answer to. So part of the view may look wrong because of PageStates. */
 export function askedForMore(views: ReadonlyMap<State, Pick<View, 'blocked'>>, state: State): string[] {
-  if (state === 'original') return [];
+  // Original loads like a normal refresh, but the clicks are repeated only when saving is blocked. Some sections ask for their data with a POST.
+  if (state === 'original') return (views.get(state)?.blocked ?? []).filter((b) => b.onTheWay && b.missed).map((b) => b.what);
   const inOriginal = new Set(views.get('original')?.blocked.map((b) => b.what));
   return (views.get(state)?.blocked ?? []).filter((b) => b.early && b.missed && !inOriginal.has(b.what)).map((b) => b.what);
 }

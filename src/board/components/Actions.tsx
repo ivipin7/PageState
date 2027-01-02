@@ -6,6 +6,9 @@ import { noteFor } from '../text.ts';
 import { FieldChoices } from './Choices.tsx';
 
 export function Actions({ session, state }: { session: Session; state: State }) {
+  return <>{session.canBring(state) && <button type="button" class="bring" onClick={() => void session.bring(state)}>Bring the other views here</button>}<Own session={session} state={state} /></>;
+}
+function Own({ session, state }: { session: Session; state: State }) {
   const view = session.views.get(state), fix = noteFor(session, state)?.fix;
   if (fix === 'bring-back') return <button type="button" onClick={() => session.bringBack(state)}>Load it anyway</button>;
   if (fix === 'reload') return <button type="button" onClick={() => session.reload(state)}>Reload view</button>;

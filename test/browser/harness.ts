@@ -69,7 +69,7 @@ export async function clickIn(board: Board, state: State, selector: string, { is
 }
 export const says = (page: Page, words: string) => page.getByText(words, { exact: false }).first().waitFor({ timeout: 12_000 });
 /** Forgets the choices that an earlier test saved, but not that the question on the first screen was answered. */
-export async function forgetChoices({ ctx, id }: Pick<Browser, 'ctx' | 'id'>) { const p = await ctx.newPage(); await p.goto(`chrome-extension://${id}/board.html`); await p.evaluate(async () => { await chrome.storage.local.clear(); await chrome.storage.local.set({ agreedTo: 1 }); }); await p.close(); }
+export async function forgetChoices({ ctx, id }: Pick<Browser, 'ctx' | 'id'>) { const p = await ctx.newPage(); await p.goto(`chrome-extension://${id}/board.html`); await p.evaluate(async () => { await chrome.storage.local.clear(); await chrome.storage.local.set({ agreedTo: 2 }); while (!(await chrome.scripting.getRegisteredContentScripts()).some((s) => s.id === 'trail')) await new Promise((ok) => setTimeout(ok, 20)); }); await p.close(); }
 /** What stands out in each view, once every view had its time. */
 export async function warnings(board: Board, wait = true): Promise<Record<string, string[]>> {
   if (wait) { await board.page.waitForFunction(() => (globalThis as any).session.isSettled, null, { timeout: 25_000 }); await sleep(300); }

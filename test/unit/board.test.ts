@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import type { State } from '../../src/core/states.ts';
 import type { Recorded } from '../../src/core/match.ts';
 import { askedForMore, findFields, findRequests, findTexts } from '../../src/board/found.ts';
+import { readMessage, readSteps } from '../../src/board/messages.ts';
 import { noteFor, progress } from '../../src/board/text.ts';
 
 const answer = (method: string, path: string, data: unknown, more: Partial<Recorded> = {}): Recorded => ({ method, url: `http://localhost:3000${path}`, body: null, status: 200, statusText: 'OK', headers: [], text: data === null ? null : JSON.stringify(data), ...more }) as Recorded;
@@ -37,7 +38,7 @@ test('texts: the values that a state changed', () => {
 });
 
 test('a view says the most important thing only', () => {
-  const view = (state: State, more: object = {}) => ({ state, ready: true, quiet: true, gone: false, released: false, blocked: [], changed: new Map([['GET /api/people', ['people[].name']]]), ...more });
+  const view = (state: State, more: object = {}) => ({ state, ready: true, quiet: true, gone: false, lost: null, released: false, blocked: [], changed: new Map([['GET /api/people', ['people[].name']]]), ...more });
   const say = (state: State, more: object = {}, session: object = {}, original: object = {}) => {
     const views = new Map([['original', view('original', original)], [state, view(state, state === 'original' ? { ...original, ...more } : more)]]);
     return noteFor({ open: null, isProtected: true, isTrying: () => false, isRestless: () => false, isReloading: () => false, without: [], views, facts: views, ...session } as any, state)?.text ?? null;
@@ -71,7 +72,7 @@ test('a view says the most important thing only', () => {
 
 test('the board says so when it could not check every view', () => {
   const say = (more: object = {}, found: object[] = []) => {
-    const views = new Map(['original', 'empty'].map((state) => [state, { state, quiet: true, gone: false, changed: new Map([['GET /api/people', ['people']]]), ...(state === 'empty' ? more : {}) }]));
+    const views = new Map(['original', 'empty'].map((state) => [state, { state, quiet: true, gone: false, lost: null, changed: new Map([['GET /api/people', ['people']]]), ...(state === 'empty' ? more : {}) }]));
     return progress({ phase: 'done', isLoading: false, isSettled: true, isRestless: (v: any) => !v.quiet, isReloading: () => false, without: [], views, facts: views, warnings: new Map([['empty', found]]) } as any);
   };
   expect(say()).toContain('Nothing stood out.');
@@ -85,4 +86,20 @@ test('only a missing answer makes a view doubtful, not a report that was blocked
   const ask = (...all: ReturnType<typeof blocked>[]) => askedForMore(new Map([['original', { blocked: [] }], ['empty', { blocked: all }]]), 'empty');
   expect(ask(blocked('POST /track', false))).toEqual([]);
   expect(ask(blocked('POST /track', false), blocked('POST /api/search', true))).toEqual(['POST /api/search']);
+});
+
+test('clicks that a page reports are checked, because the page is not trusted', () => {
+  const step = { kind: 'button', name: 'Settings', id: '', path: 'button nav body html', nth: 0, of: 1 };
+  expect(readSteps([{ ...step, more: 'x' }])).toEqual([step]);
+  expect(readSteps([])).toEqual([]);
+  for (const bad of [null, {}, 'Settings', [null], [{ ...step, kind: '' }], [{ ...step, name: 5 }], [{ ...step, name: 'x'.repeat(101) }], [{ ...step, path: null }], [{ ...step, nth: -1 }], Array(13).fill(step)]) expect(readSteps(bad), JSON.stringify(bad)?.slice(0, 60)).toBe(null);
+  const where = (more: object) => readMessage({ type: 'where', code: 'c', state: 'slow', where: { address: 'http://localhost:1/', steps: [step], at: '["Settings"]', ...more } }, 'c', 'slow');
+  expect(where({})).toMatchObject({ where: { steps: [step] } });
+  expect([where({ address: 'nowhere' }), where({ steps: 1 }), where({ at: 1 })]).toEqual([null, null, null]);
+});
+
+test('a view that did not get to the same place says which button was missing', () => {
+  const view = { state: 'slow', ready: true, quiet: true, gone: false, lost: 'Settings', released: false, blocked: [], changed: new Map() };
+  const session = { open: null, isProtected: true, isTrying: () => false, isRestless: () => false, isReloading: () => false, without: [], views: new Map([['slow', view]]), facts: new Map([['slow', view]]) } as any;
+  expect(noteFor(session, 'slow')?.text).toBe('Could not get to the same place: “Settings” was not there.');
 });

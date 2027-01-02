@@ -13,12 +13,18 @@ export interface Seen {
   /** How many pixels the page is wider than the screen. */
   wider: number;
   path: string;
+  /** The titles, and the names of the tabs and links that are marked as chosen. They tell where a person is. */
+  titles: string[];
+  chosen: string[];
 }
-export interface PageError { how: 'uncaught' | 'rejected' | 'logged'; name: string; text: string }
+/** `before`: it happened on the way to this section, so it says little about it. */
+export interface PageError { how: 'uncaught' | 'rejected' | 'logged'; name: string; text: string; before?: boolean }
 /** One view, once it is quiet. `changed` is false when PageStates had nothing to change in it. */
 export interface Look { seen: Seen; errors: PageError[]; changed: boolean }
 export type Looks = Partial<Record<State, Look>>;
 
+/** These come from a comparison with other views, so they only hold for the section that all of them show. */
+export const COMPARED: readonly Kind[] = ['moved', 'same', 'waiting', 'says-empty', 'no-effect'];
 export type Kind = 'crashed' | 'replaced' | 'blank' | 'moved' | 'same' | 'waiting' | 'says-empty' | 'code-word' | 'wide' | 'error' | 'no-effect';
 /** `text` says what was seen, and `why` says why it matters. */
 export interface Warning { kind: Kind; text: string; why: string }
@@ -47,6 +53,11 @@ export function shared(a: readonly string[], b: readonly string[]): number {
   const most = Math.max(one.length, two.length);
   return most ? both / most : 1;
 }
+
+/** A clock or a counter is different in every copy. */
+export const withoutNumbers = (lines: readonly string[]) => lines.map((l) => l.replace(/\p{N}+/gu, '').replace(/\s+/g, ' ').trim());
+/** In a page with a lot of text, one sentence is less than 2% of it. So every word counts, but not the numbers. */
+export const saysTheSame = (a: readonly string[], b: readonly string[]) => shared(a, b) >= EQUAL && shared(withoutNumbers(a), withoutNumbers(b)) === 1;
 
 /** Lines of Original that should also be here, because this state leaves them alone. */
 function shouldStay(state: State, looks: Looks, texts: readonly string[]): { all: string[]; fromData: string[] } {
@@ -113,8 +124,9 @@ function saysEmpty(looks: Looks): string | null {
 /**
  * Everything that stands out in one view, the most important first.
  * `texts` gives the values from the data that this state changed, or could have changed.
+ * `isAlone`: this view shows another section than Original. Then only what is wrong in itself counts.
  */
-export function findWarnings(state: State, looks: Looks, texts: () => readonly string[]): Warning[] {
+export function findWarnings(state: State, looks: Looks, texts: () => readonly string[], isAlone = false): Warning[] {
   const view = looks[state], original = looks.original;
   if (state === 'original' || !view?.changed || !original) return [];
   const { seen } = view, normal = original.seen, found: Warning[] = [];
@@ -125,15 +137,16 @@ export function findWarnings(state: State, looks: Looks, texts: () => readonly s
   else {
     const own = without(seen.lines, [...normal.lines, ...(looks.slow?.seen.lines ?? [])]);
     const stay = errors.length ? shouldStay(state, looks, texts()) : null;
-    const allLost = !!stay && lostHalf(stay.all, seen, 1), partLost = !!stay && lostHalf(stay.fromData, seen, 2);
     const first = errors.find((e) => e.how !== 'logged') ?? errors[0];
     // Words that Original does not have, such as "Loading...", are a message and not a blank page.
     const left = words(seen.lines).length, isBlank = left <= 2 && !words(without(seen.lines, normal.lines)).length && seen.drawn === 0 && !seen.busy.length && words(normal.lines).length >= 5;
+    const allLost = !!stay && (isAlone ? left <= 2 : lostHalf(stay.all, seen, 1)), partLost = !!stay && !isAlone && lostHalf(stay.fromData, seen, 2);
     if (allLost || partLost) {
       if (first.how === 'logged' && words(own).length > 1) add('replaced', `An error screen replaced ${allLost ? 'the page' : 'part of the page'}: ${first.text}`, 'Check that this is the screen you want people to see.');
       else add('crashed', `Crashed: ${first.text}`, allLost ? 'Most of the page is gone.' : 'Part of the page is gone.');
     } else if (isBlank) add('blank', left ? `Almost blank: only ${quote(seen.lines.join(' '))} is left` : 'Blank page', 'Original shows more here.');
-    else if (state === 'error' && shared(seen.lines, normal.lines) >= EQUAL) add('no-effect', 'Looks the same as Original', 'These requests may not affect what this page shows.');
+    else if (isAlone) { /* nothing to compare with */ }
+    else if (state === 'error' && saysTheSame(seen.lines, normal.lines)) add('no-effect', 'Looks the same as Original', 'These requests may not affect what this page shows.');
     else if (state === 'error') {
       const same = (['slow', 'empty'] as const).filter((s) => sameAs(view, looks[s], original));
       if (same.length) add('same', `Looks the same as ${same.map((s) => NAMES[s]).join(' and ')}`, same.length > 1 ? 'Nothing tells people that the page has failed.' : same[0] === 'slow' ? 'People may keep waiting for a page that has failed.' : NOTHING_HERE);
@@ -148,7 +161,7 @@ export function findWarnings(state: State, looks: Looks, texts: () => readonly s
     }
     const word = CODE_WORDS.exec(without(seen.lines, normal.lines).join('\n'))?.[0];
     if (word && !normal.lines.some((l) => l.includes(word))) add('code-word', `Shows the word “${word}”`, 'It comes from the code, and means nothing to people.');
-    const mistake = errors.find((e) => MISTAKES.test(e.name));
+    const mistake = errors.find((e) => MISTAKES.test(e.name) && !e.before);
     if (mistake && !allLost && !partLost) add('error', `An error happened: ${mistake.text}`, 'Most of the page is still there.');
   }
   if (seen.wider > TOO_WIDE && normal.wider <= TOO_WIDE) add('wide', `Wider than the screen by ${seen.wider} pixels`, 'People have to scroll sideways.');
