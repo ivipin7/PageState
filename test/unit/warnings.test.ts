@@ -5,7 +5,7 @@ import { findWarnings, isStillTrying, shared, type Look, type Looks, type PageEr
 const MENU = ['Tea shop', 'Home', 'Orders', 'Customers', 'Settings', 'Help', 'Sign out'];
 const ROWS = [['Meera Nair', 'Kochi', '₹640', 'Sent'], ['Daniel Costa', 'Lisbon', '₹480', 'Sent'], ['Aiko Tanaka', 'Osaka', '₹1850', 'Sent'], ['Farid Haddad', 'Amman', '₹320', 'Sent']];
 const TEXTS = ROWS.flatMap((r) => r.slice(0, 2));
-const look = (lines: string[], more: Partial<Seen> & { errors?: PageError[]; changed?: boolean } = {}): Look => ({ seen: { lines, drawn: 6, busy: [], wider: 0, path: '/orders', ...more }, errors: more.errors ?? [], changed: more.changed ?? true });
+const look = (lines: string[], more: Partial<Seen> & { errors?: PageError[]; changed?: boolean } = {}): Look => ({ seen: { lines, drawn: 6, busy: [], wider: 0, path: '/orders', titles: [], chosen: [], ...more }, errors: more.errors ?? [], changed: more.changed ?? true });
 const original = look([...MENU, 'Your orders', '4 orders', ...ROWS.flat()], { changed: false });
 const slow = look([...MENU, 'Your orders', 'Loading orders…']);
 const empty = look([...MENU, 'Your orders', '0 orders', 'You have no orders yet']);
@@ -161,4 +161,15 @@ test('a view in another section than Original is only judged by itself', () => {
 test('an error from before the section opened is not said about the section', () => {
   expect(judge('missing', look(original.seen.lines, { errors: [mistake('uncaught')] }))).toEqual(["error: An error happened: Cannot read properties of null (reading 'split')"]);
   expect(judge('missing', look(original.seen.lines, { errors: [{ ...mistake('uncaught'), before: true }] }))).toEqual([]);
+});
+
+test('a few words are enough to tell two pages apart, also in a page with a lot of text', () => {
+  const much = Array.from({ length: 80 }, (_, i) => `Line ${'abcdefghij'[i % 10]} about the many things that this shop has to tell you`);
+  const big = { original: look([...much, 'Blue chair', 'Green lamp']), empty: look([...much, 'You have no orders yet']), slow: look([...much, 'Loading orders…']) };
+  expect(judge('error', look([...much, 'You have no orders yet']), big)).toEqual(['same: Looks the same as Empty']);
+  expect(judge('error', look([...much, 'The orders did not load']), big)).toEqual([]);
+  expect(judge('error', look([...much, 'Blue chair', 'Green lamp']), big)).toEqual(['no-effect: Looks the same as Original']);
+  // A clock is no difference.
+  const clock = { ...big, original: look([...much, 'Blue chair', 'It is 12:30:05']) };
+  expect(judge('error', look([...much, 'Blue chair', 'It is 12:30:09']), clock)).toEqual(['no-effect: Looks the same as Original']);
 });

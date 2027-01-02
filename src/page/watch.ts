@@ -14,11 +14,19 @@ const PICTURES = /^(img|svg|canvas|video|picture|progress|meter|iframe|input|sel
 const CHOOSER = '.goog-te-gadget';
 
 export interface Watch { go(steps: Step[], patience?: number): void; here(steps: Step[]): void }
-/** Quiet: no data request is waiting, and the text has not changed for 2 seconds. A clock never stops, so there is a limit. */
+/** A clock or a counter goes on for ever, and only its numbers change. */
+function isOnlyNumbers(m: MutationRecord): boolean {
+  const plain = (text: string) => text.replace(/\p{N}+/gu, '');
+  if (m.type === 'characterData') return plain(m.oldValue ?? '') === plain((m.target as Text).data);
+  const [before, after] = [m.removedNodes, m.addedNodes].map((nodes) => [...nodes]);
+  return before.length > 0 && before.length === after.length && [...before, ...after].every((n) => n instanceof Text) && plain(before.map((n) => n.textContent).join('')) === plain(after.map((n) => n.textContent).join(''));
+}
+
+/** Quiet: no data request is waiting, and no words have changed for 2 seconds. Some pages never stop, so there is a limit. */
 export function watchPage(engine: Engine, trail: Trail, tell: (m: FromView) => void): Watch {
   let last = performance.now(), loaded = 0, isQuiet = false, isNew = true, sent = '';
-  new MutationObserver(() => { last = performance.now(); isNew = true; }).observe(document, { subtree: true, childList: true, characterData: true });
-  new MutationObserver(() => { isNew = true; }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+  new MutationObserver((all) => { isNew = true; if (!all.every(isOnlyNumbers)) last = performance.now(); }).observe(document, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
+  new MutationObserver(() => { isNew = true; }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style', 'aria-selected', 'aria-current'] });
   const report = () => {
     if (!isNew) return;
     isNew = false;
@@ -39,21 +47,22 @@ export function watchPage(engine: Engine, trail: Trail, tell: (m: FromView) => v
     if (!steps.length) return arrive(null);
     // What is missing may be there in a narrow window only, such as "Menu". Then the next one counts.
     for (const [i, step] of steps.entries()) {
-      const button = find(step, engine.state === 'long');
+      // Some menus open only while the mouse is over them. Their buttons are there, but nobody can see them now.
+      const button = find(step, { isLong: engine.state === 'long', isHidden: step === steps.at(-1) });
       if (!button) continue;
       if (!done) report(); // how the page looked before
       steps = steps.slice(i + 1); done++; since = last = loaded = now;
       trail.add(step); press(button);
       return;
     }
-    if (now - since > patience) arrive(steps[0].name);
+    if (now - since > patience) arrive(steps.at(-1)!.name); // the one that the user knows as the place
   };
   const tick = () => {
     const now = performance.now();
     if (engine.pending) last = now;
     if (document.readyState !== 'complete' || !engine.hasRecording) return;
     loaded ||= now;
-    // A page with a clock never settles.
+    // Some pages never settle, for example when they show other news every second.
     if (isWalking) { since ||= now; if (now - last >= SETTLED || (now - since > RESTLESS && !engine.pending) || now - since > patience) walk(now); return; }
     if (now - last < STILL && now - loaded < LONGEST_WAIT) return;
     clearInterval(timer);
@@ -68,7 +77,7 @@ export function watchPage(engine: Engine, trail: Trail, tell: (m: FromView) => v
   setInterval(() => {
     if (!isQuiet) return;
     report();
-    if (missed.length && !isTouched && find(missed[0], engine.state === 'long')) go(missed);
+    if (missed.length && !isTouched && find(missed[0], { isLong: engine.state === 'long' })) go(missed);
   }, 1_000);
   for (const type of ['popstate', 'hashchange']) window.addEventListener(type, () => { isNew = true; });
 
@@ -112,10 +121,16 @@ function watchErrors(tell: (m: FromView) => void) {
 /** The visible text, line by line. Text inside a shadow root is not part of this. That also leaves out the error windows of Vite and Next.js. */
 export const linesOf = (body: HTMLElement | null) => textOf(body).split(/[\n\t]+/).map((l) => l.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE)).filter(Boolean).slice(0, MAX_LINES);
 
+const isShown = (el: Element) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+const namesOf = (what: string) => [...document.querySelectorAll<HTMLElement>(what)].filter(isShown).slice(0, 100).flatMap((el) => el.innerText.split('\n')).map((l) => l.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE)).filter(Boolean);
+export const titlesOf = () => namesOf('h1, h2, [role=heading][aria-level="1"], [role=heading][aria-level="2"]');
+/** Two tabs of a page may have the same text. Then only this tells them apart. */
+export const chosenOf = () => namesOf('[role=tab][aria-selected=true], [aria-current]:not([aria-current=false])');
+
 function look(): Seen {
   const { body, scrollingElement: root } = document, lines = linesOf(body);
   const route = /^#!?\//.test(location.hash) ? location.hash.split('?')[0] : '';
-  return { lines, drawn: body ? countDrawn(body) : 0, busy: findBusy(), wider: root ? Math.max(0, root.scrollWidth - root.clientWidth) : 0, path: (location.pathname + route).slice(0, 1_000) };
+  return { lines, drawn: body ? countDrawn(body) : 0, busy: findBusy(), wider: root ? Math.max(0, root.scrollWidth - root.clientWidth) : 0, path: (location.pathname + route).slice(0, 1_000), titles: titlesOf(), chosen: chosenOf() };
 }
 
 /** The visible text of the page, without the language chooser: that says nothing about the page itself. */

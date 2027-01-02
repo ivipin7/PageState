@@ -13,6 +13,9 @@ export interface Seen {
   /** How many pixels the page is wider than the screen. */
   wider: number;
   path: string;
+  /** The titles, and the names of the tabs and links that are marked as chosen. They tell where a person is. */
+  titles: string[];
+  chosen: string[];
 }
 /** `before`: it happened on the way to this section, so it says little about it. */
 export interface PageError { how: 'uncaught' | 'rejected' | 'logged'; name: string; text: string; before?: boolean }
@@ -29,7 +32,7 @@ export interface Warning { kind: Kind; text: string; why: string }
 const NAMES: Partial<Record<State, string>> = { slow: 'Slow', empty: 'Empty' };
 const HALF = 0.5; // of the text that should have stayed
 const SHARED = 0.6; // of the words that Original does not have
-export const EQUAL = 0.98; // of all words
+const EQUAL = 0.98; // of all words
 const TOO_WIDE = 20; // pixels. A scrollbar alone takes about 15
 const MISTAKES = /^(TypeError|ReferenceError|RangeError)$/; // mistakes in the code, not failed requests
 const COUNTS = /\p{N}/u; // "Updated 3 seconds ago" is different in every view, whatever its state
@@ -50,6 +53,11 @@ export function shared(a: readonly string[], b: readonly string[]): number {
   const most = Math.max(one.length, two.length);
   return most ? both / most : 1;
 }
+
+/** A clock or a counter is different in every copy. */
+export const withoutNumbers = (lines: readonly string[]) => lines.map((l) => l.replace(/\p{N}+/gu, '').replace(/\s+/g, ' ').trim());
+/** In a page with a lot of text, one sentence is less than 2% of it. So every word counts, but not the numbers. */
+export const saysTheSame = (a: readonly string[], b: readonly string[]) => shared(a, b) >= EQUAL && shared(withoutNumbers(a), withoutNumbers(b)) === 1;
 
 /** Lines of Original that should also be here, because this state leaves them alone. */
 function shouldStay(state: State, looks: Looks, texts: readonly string[]): { all: string[]; fromData: string[] } {
@@ -138,7 +146,7 @@ export function findWarnings(state: State, looks: Looks, texts: () => readonly s
       else add('crashed', `Crashed: ${first.text}`, allLost ? 'Most of the page is gone.' : 'Part of the page is gone.');
     } else if (isBlank) add('blank', left ? `Almost blank: only ${quote(seen.lines.join(' '))} is left` : 'Blank page', 'Original shows more here.');
     else if (isAlone) { /* nothing to compare with */ }
-    else if (state === 'error' && shared(seen.lines, normal.lines) >= EQUAL) add('no-effect', 'Looks the same as Original', 'These requests may not affect what this page shows.');
+    else if (state === 'error' && saysTheSame(seen.lines, normal.lines)) add('no-effect', 'Looks the same as Original', 'These requests may not affect what this page shows.');
     else if (state === 'error') {
       const same = (['slow', 'empty'] as const).filter((s) => sameAs(view, looks[s], original));
       if (same.length) add('same', `Looks the same as ${same.map((s) => NAMES[s]).join(' and ')}`, same.length > 1 ? 'Nothing tells people that the page has failed.' : same[0] === 'slow' ? 'People may keep waiting for a page that has failed.' : NOTHING_HERE);

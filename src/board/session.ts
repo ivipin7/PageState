@@ -1,7 +1,8 @@
 // Runs one board, in the order that keeps the user's data safe. That order must never change.
 import type { Recorded } from '../core/match.ts';
 import { STATES, type State } from '../core/states.ts';
-import { COMPARED, EQUAL, findWarnings, isStillTrying, shared, type Looks, type PageError, type Seen, type Warning } from '../core/warnings.ts';
+import { isCloser, isElsewhere, isSame, isThere, likeness } from '../core/place.ts';
+import { COMPARED, findWarnings, isStillTrying, type Looks, type PageError, type Seen, type Warning } from '../core/warnings.ts';
 import { TAG, writeName, type FromBoard, type FromView } from '../page/link.ts';
 import type { Login, LoginAfterLoad } from '../page/prepare.ts';
 import { placeKey, type Step, type Where } from '../page/steps.ts';
@@ -76,8 +77,6 @@ const FROZEN_AFTER = 5_000;
 const LONGEST_WALK = 10_000, MOST_PAGES = 3;
 const LONGEST_LOAD = 60_000; // some development servers build a page only when it is asked for
 const PATIENCE = 15_000; // for an app that tries a failed request, or loads itself, again and again
-// How much of the words Original shares with the user's tab: surely the same section, and probably another one.
-const CLOSE = 0.9, FAR = 0.8, BETTER = 0.02;
 const START = placeKey([]);
 const SIMULATED = STATES.filter((s) => s !== 'original');
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
@@ -109,7 +108,10 @@ export class Session {
   place: Place;
   /** The user's tab shows something that the board could not open. */
   isElsewhere = false;
+  /** What the tab showed, until its place is found. */
   private tab: Tab | null = null;
+  /** The same, for as long as the board is about the place of the tab. */
+  private wanted: Tab | null = null;
   private tabKey: string | null = null;
   /** What Original showed in each section, and what it shows now. */
   private normal = new Map<string, Seen>();
@@ -211,7 +213,7 @@ export class Session {
   private async load(): Promise<void> {
     // 2. Original loads like a normal refresh. It cannot be clicked yet.
     this.go('loading');
-    this.normal.clear(); this.newest = null; this.isElsewhere = false;
+    this.normal.clear(); this.newest = null;
     this.suspect = this.options.oneByOne ? 'original' : null;
     // An app that is not running is noticed at once, because the browser then shows its own error page.
     const ready = this.next('original', 'ready', LONGEST_LOAD), quiet = this.next('original', 'quiet', LONGEST_LOAD + 10_000);
@@ -231,30 +233,35 @@ export class Session {
     this.send('original', { type: 'clickable' });
     this.allowUse();
     // 6. Only now the clicks are repeated, and Original shows what the user's tab shows.
-    if (this.tab) { await this.findPlace(this.tab); this.tab = null; } else await this.walk(this.place.steps, [], true, 5_000);
+    if (this.tab) { await this.findPlace(this.tab); this.tab = null; } else await this.walk(this.place.steps, null, null, 5_000);
     // 7. Then the simulated views, three at a time.
     if (this.phase !== 'stopped') await this.simulate(SIMULATED);
   }
 
   // ---------------------------------------------------------------- the same section as in the user's tab
-  /** What the tab shows, and the clicks that led there. */
-  private async readTab(): Promise<void> {
-    if (this.options.userTab === null) return;
+  /** What the tab shows now, and the clicks that led there. */
+  private async askTab(): Promise<Tab | null> {
+    if (this.options.userTab === null) return null;
     const target = { tabId: this.options.userTab };
     const ask = () => (globalThis as { pagestatesTab?: () => Tab }).pagestatesTab?.();
     await chrome.scripting.executeScript({ target, files: ['trail.js'] }).catch(() => {}); // it may be older than the user's yes
     const [read] = await chrome.scripting.executeScript({ target, func: ask }).catch(() => []);
     const tab = read?.result as Tab | undefined, steps = readSteps(tab?.steps);
-    if (!tab || !steps || tab.address !== this.options.address.replace(/#$/, '')) return;
+    // A tab that was open during an update still has the script of the older version, which may say less.
+    return tab && steps && new URL(tab.address).origin === this.site.origin ? { ...tab, titles: tab.titles ?? [], chosen: tab.chosen ?? [], steps } : null;
+  }
+  private async readTab(): Promise<void> {
+    const tab = await this.askTab();
+    if (!tab) return;
     // After "Bring the other views here", the board stays there until the user goes somewhere else in the tab.
-    const key = JSON.stringify(steps);
-    if (key === this.tabKey) return;
-    this.tabKey = key; this.tab = { ...tab, steps };
-    this.place = { address: this.options.address, steps: [] };
+    const key = JSON.stringify([tab.address, tab.steps]);
+    if (key === this.tabKey) { if (this.wanted) this.wanted = tab; return; }
+    this.tabKey = key; this.tab = this.wanted = tab;
+    this.place = { address: tab.address, steps: [] };
   }
 
-  /** Repeats these clicks in Original. Says how much it then shares with `lines`, or null if a button was not there. */
-  private async walk(steps: Step[], lines: readonly string[] = [], isLast = true, patience = 1_500): Promise<number | null> {
+  /** Repeats these clicks in Original. Says how much it is then like the tab, or null if a button was not there. `before` is how much it was. */
+  private async walk(steps: Step[], tab: Tab | null = null, before: number | null = null, patience = 1_500): Promise<number | null> {
     if (!steps.length) return null;
     const view = this.views.get('original');
     if (view) view.quiet = false;
@@ -262,43 +269,48 @@ export class Session {
     this.send('original', { type: 'go', steps, patience });
     const m = await arrived;
     if (m?.type !== 'arrived' || m.missing !== null) return null;
-    const alike = shared(lines, m.seen.lines);
-    if (!isLast || alike >= CLOSE) return alike;
+    const like = tab ? likeness(tab, m.seen) : 1;
+    if (!tab || before === null || isThere(like, before)) return like;
     // Some sections load their code first.
     await quiet;
-    return shared(lines, this.newest?.lines ?? []);
+    return this.newest ? likeness(tab, this.newest) : 0;
   }
   /**
    * Finds the clicks that make Original show what the user's tab shows. Not every click led somewhere: some opened a menu
    * and closed it again. So only what brings Original closer to the tab is repeated in the other views.
    */
-  private async findPlace({ steps, lines }: Tab): Promise<void> {
+  private async findPlace(tab: Tab): Promise<void> {
+    const { steps } = tab;
     if (!this.newest) await this.next('original', 'quiet', 3_000);
-    const start = shared(lines, this.newest?.lines ?? []);
-    let best = start;
-    if (steps.length && start < EQUAL) {
-      this.go('going');
-      // In most apps the menu is always there, and the last click is enough.
-      const last = steps.slice(-1), alike = await this.walk(last, lines);
-      if (alike !== null && alike > start + BETTER && (alike >= CLOSE || steps.length === 1)) { this.place.steps = last; best = alike; } else {
-        const pressed: Step[] = [];
-        let good = 0;
-        if (steps.length > 1) {
-          await this.loadOriginalAgain();
-          for (const step of steps) {
-            if (this.phase !== 'going') return;
-            const now = await this.walk([step], lines, step === steps.at(-1));
-            if (now === null) continue; // such as "Menu", which is only there in a narrow window
-            pressed.push(step);
-            if (now > best + BETTER) { best = now; good = pressed.length; }
-          }
-        }
-        this.place.steps = pressed.slice(0, good);
-        // It went too far, or nowhere.
-        if (good < pressed.length || !good) await this.loadOriginalAgain();
+    if (!steps.length || (this.newest && isSame(tab, this.newest))) return;
+    this.go('going');
+    // In most apps the menu is always there, and the last click is enough.
+    const start = this.newest ? likeness(tab, this.newest) : 0, last = steps.slice(-1), after = (await this.walk(last, tab, start)) ?? 0;
+    if (isCloser(after, start) && (steps.length === 1 || isThere(after, start))) { this.place.steps = last; return; }
+    const pressed: Step[] = [];
+    let best = start, good = 0;
+    if (steps.length > 1) {
+      await this.loadOriginalAgain();
+      for (const step of steps) {
+        if (this.phase !== 'going') return;
+        const now = await this.walk([step], tab, step === last[0] ? best : null);
+        if (now === null) continue; // such as "Menu", which is only there in a narrow window
+        pressed.push(step);
+        if (isCloser(now, best)) { best = now; good = pressed.length; }
       }
     }
-    this.isElsewhere = lines.length > 0 && best < FAR;
+    const isLastEnough = isCloser(after, start) && after >= best;
+    this.place.steps = isLastEnough ? last : pressed.slice(0, good);
+    // It went too far, or nowhere.
+    if (isLastEnough || good < pressed.length || !good) await this.loadOriginalAgain();
+  }
+  /** Says so when the tab shows another section. It is asked once more, because it may have been loading at the start. */
+  private async compareWithTab(): Promise<void> {
+    const seen = this.views.get('original')?.seen, { wanted } = this;
+    const differs = !!seen && !!wanted && isElsewhere(wanted, seen), now = differs ? await this.askTab() : null;
+    if (this.wanted !== wanted) return;
+    const isOnlyLate = !!now && now.address === wanted!.address && JSON.stringify(now.steps) === JSON.stringify(wanted!.steps) && !isElsewhere(now, seen!);
+    this.isElsewhere = differs && !isOnlyLate;
   }
   private async loadOriginalAgain() {
     const quiet = this.next('original', 'quiet', LONGEST_LOAD);
@@ -317,7 +329,7 @@ export class Session {
     const view = this.views.get(from);
     if (!view?.where || !this.canBring(from)) return;
     this.place = { address: view.where.address, steps: view.where.steps };
-    this.isElsewhere = false; this.normal.clear();
+    this.wanted = null; this.isElsewhere = false; this.normal.clear();
     view.touched = false; view.lost = null; view.home = view.where;
     this.send(from, { type: 'here', steps: this.place.steps });
     this.go('going');
@@ -348,7 +360,9 @@ export class Session {
     const started: Promise<void>[] = [];
     while (this.workers < (this.options.oneByOne ? 1 : 3) && this.queue.length) { this.workers++; started.push(work().finally(() => { this.workers--; })); }
     await Promise.all(started);
-    if (this.phase === 'simulating' && !this.workers && !this.queue.length) this.go('done');
+    const isDone = () => this.phase === 'simulating' && !this.workers && !this.queue.length;
+    if (isDone()) await this.compareWithTab();
+    if (isDone()) this.go('done');
   }
 
   private create(state: State): View {

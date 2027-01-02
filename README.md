@@ -66,7 +66,7 @@ It is made to be used while you are logged in to your own app.
 - **Saving is blocked.** The page script stops every request that may change data, and a browser rule stops whatever gets past it. The simulated views load only after the browser has confirmed that rule.
 - **You stay logged in.** Logging out is blocked. The views use their own copy of the page's storage, so they can't fill your real tab with changed data. The copies are deleted when the board closes, or the next time you open your app if its tab was closed first.
 - **Your data stays on your computer.** There is no server, account or tracking. The extension's own pages are not allowed to make network requests (`connect-src 'none'` in [src/manifest.json](src/manifest.json)). [PRIVACY.md](PRIVACY.md) lists everything it reads and remembers.
-- **It runs only on `localhost` and `127.0.0.1`.** While no board is open, it only remembers the names of the last buttons you clicked there, in the memory of that page. It never reads what you type for this.
+- **It runs only on `localhost` and `127.0.0.1`.** While no board is open, it only remembers the names of the last buttons, links and tabs you used there, in the memory of that page. It never reads what you type for this.
 - **Your clicks are repeated only after saving is blocked.** Switches, forms and buttons for signing out are left out.
 
 Five things to know:
@@ -90,7 +90,8 @@ It can't do these things yet:
 - Change data that the server put into the page before it arrived, as the Next.js App Router often does. The board tells you when it finds no requests.
 - Simulate live connections, such as WebSocket.
 - Show phone width.
-- Go to a section that needs something typed first, or whose button is missing in that state. Then the view says which button was not there. A section that asks for its data with a POST opens, but without that data.
+- Go to a section that you reached by typing, with a list to choose from, with a double click or the right mouse button, or through a menu that the page builds only while the mouse is over it. Then the board says that your tab shows another part of your app.
+- Go to a section whose button is missing in that state. Then the view says which button was not there. A section that asks for its data with a POST opens, but without that data.
 - Notice text that runs over other text, or a crash inside a web component. You have to spot those yourself.
 
 Not tested yet: macOS, apps that already use Mock Service Worker, and live code updates in every framework.

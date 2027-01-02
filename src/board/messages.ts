@@ -9,7 +9,7 @@ const isNumber = (v: unknown): v is number => Number.isInteger(v) && (v as numbe
 const isTextList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 5_000 && v.every((x) => isText(x));
 
 function readSeen(s: any): Seen | null {
-  return s && isTextList(s.lines) && isNumber(s.drawn) && isTextList(s.busy) && isNumber(s.wider) && isText(s.path) ? { lines: s.lines, drawn: s.drawn, busy: s.busy, wider: s.wider, path: s.path } : null;
+  return s && isTextList(s.lines) && isNumber(s.drawn) && isTextList(s.busy) && isNumber(s.wider) && isText(s.path) && isTextList(s.titles) && isTextList(s.chosen) ? { lines: s.lines, drawn: s.drawn, busy: s.busy, wider: s.wider, path: s.path, titles: s.titles, chosen: s.chosen } : null;
 }
 /** Clicks that a page reported, or null when they are not what they should be. */
 export function readSteps(all: unknown): Step[] | null {

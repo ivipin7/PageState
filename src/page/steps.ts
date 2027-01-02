@@ -34,7 +34,8 @@ const kindOf = (el: Element) => el.getAttribute('role') ?? el.localName;
 /** Such as "button li ul nav body". */
 const pathOf = (el: Element) => { const tags: string[] = []; for (let e: Element | null = el; e; e = e.parentElement) tags.push(e.localName); return tags.join(' ').slice(0, MAX_PATH); };
 const isPointer = (el: Element) => getComputedStyle(el).cursor === 'pointer';
-const isThere = (el: HTMLElement) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !el.matches(':disabled, [aria-disabled=true]') && el.getBoundingClientRect().width > 0;
+const isVisible = (el: HTMLElement) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && el.getBoundingClientRect().width > 0;
+const isOn = (el: HTMLElement) => !el.matches(':disabled, [aria-disabled=true]');
 
 /** What a click was meant for: a button or a link, or the whole box that shows a hand when the mouse is over it. */
 function targetOf(el: Element | undefined): HTMLElement | null {
@@ -53,7 +54,7 @@ function allOf(kind: string, root: Document | ShadowRoot = document): HTMLElemen
 }
 const isBox = (el: Element) => !el.matches(CLICKABLE);
 /** All that could be meant by a name. A box counts only if it can be clicked, and its text is not read when it holds half the page. */
-const named = (kind: string, is: (name: string) => boolean) => allOf(kind).filter((el) => (el.textContent ?? '').length < 2_000 && is(nameOf(el)) && isThere(el) && (!isBox(el) || isPointer(el)));
+const named = (kind: string, is: (name: string) => boolean, isSeen = isVisible) => allOf(kind).filter((el) => (el.textContent ?? '').length < 2_000 && is(nameOf(el)) && isOn(el) && isSeen(el) && (!isBox(el) || isPointer(el)));
 
 function describe(from: Element | undefined): Step | null {
   const el = targetOf(from);
@@ -66,8 +67,8 @@ function describe(from: Element | undefined): Step | null {
   return { kind, name, id: el.id.slice(0, MAX_NAME), path, nth: Math.max(0, same.indexOf(el)), of: Math.max(1, same.length) };
 }
 
-/** Finds the same thing in this copy of the page, or nothing. It never guesses between two. */
-export function find(step: Step, isLong = false): HTMLElement | null {
+/** Finds the same thing in this copy of the page, or nothing. It never guesses between two. `isHidden`: also when nobody can see it now. */
+export function find(step: Step, { isLong = false, isHidden = false } = {}): HTMLElement | null {
   const pick = (all: HTMLElement[]) => {
     const same = all.filter((el) => pathOf(el) === step.path);
     if (same.length === step.of) return same[step.nth] ?? null;
@@ -75,10 +76,11 @@ export function find(step: Step, isLong = false): HTMLElement | null {
   };
   const plain = withoutNumbers(step.name);
   return pick(named(step.kind, (n) => n === step.name))
-    ?? (step.id ? ((el) => (el && kindOf(el) === step.kind && isThere(el) ? el : null))(document.getElementById(step.id)) : null)
+    ?? (step.id ? ((el) => (el && kindOf(el) === step.kind && isOn(el) && isVisible(el) ? el : null))(document.getElementById(step.id)) : null)
     ?? (plain ? pick(named(step.kind, (n) => withoutNumbers(n) === plain)) : null)
     // Long text makes a name from the data longer, but it still begins the same way.
-    ?? (isLong && step.name ? pick(named(step.kind, (n) => n.startsWith(`${step.name} `))) : null);
+    ?? (isLong && step.name ? pick(named(step.kind, (n) => n.startsWith(`${step.name} `))) : null)
+    ?? (isHidden && step.name ? pick(named(step.kind, (n) => n === step.name, (el) => !isVisible(el))) : null);
 }
 
 /** Clicks it like a mouse does. Some menus already open when the button goes down. */
@@ -111,6 +113,13 @@ export class Trail {
       const step = e.detail && this.down !== undefined ? this.down : this.read(e);
       this.down = undefined;
       if (step && !e.ctrlKey && !e.metaKey && !e.shiftKey) this.add(step);
+    }, { capture: true, passive: true });
+    // With the arrow keys, many tabs open when they get the focus. There is no click then.
+    window.addEventListener('focusin', (e) => {
+      const el = e.composedPath()[0] as Element, isOpen = () => el.getAttribute('aria-selected') === 'true';
+      if (!e.isTrusted || this.down !== undefined || !el.matches?.('[role=tab]')) return;
+      const step = this.read(e);
+      setTimeout(() => { if (step && isOpen() && step.name !== this.steps.at(-1)?.name) this.add(step); }, 100);
     }, { capture: true, passive: true });
     (window as any).navigation?.addEventListener('currententrychange', () => this.follow());
   }

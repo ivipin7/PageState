@@ -1,10 +1,10 @@
 // An app that keeps its sections only in memory: the address is the same in all of them.
-// ?bug= puts one real problem into Settings. ?menu= changes how the menu works.
+// ?bug= puts one real problem into Settings. ?menu= changes how the menu works. ?text=big adds a lot of text to every section, late adds some after a while, clock shows the time, and news never stops to change.
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 const DATA: Record<string, string[]> = { '/api/orders': ['Blue chair', 'Green lamp', 'Oak table'], '/api/devices': ['Office laptop', 'Kitchen tablet', 'Old phone'], '/api/talks': ['Mira asks about the lamp', 'Jon says thank you'] };
-const PAGE = `<!doctype html><meta charset="utf-8"><title>loading</title><style>@media (min-width: 900px) { #burger { display: none } } @media (max-width: 899px) { nav:not(.out) { display: none } } .box { cursor: pointer }</style>
+const PAGE = `<!doctype html><meta charset="utf-8"><title>loading</title><style>@media (min-width: 900px) { #burger { display: none } } @media (max-width: 899px) { nav:not(.out) { display: none } } .box { cursor: pointer } .over { min-height: 30px } .over:not(:hover) > * { display: none }</style>
 <button id="burger">Menu</button><nav></nav><main></main><input id="search" aria-label="Search"><label><input type="checkbox" id="dark">Dark</label><dialog><p>All about this shop and who made it</p><button>Close</button></dialog><script>
 const q = new URLSearchParams(location.search), bug = q.get('bug'), menu = q.get('menu'), main = document.querySelector('main'), nav = document.querySelector('nav');
 const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error('Status ' + r.status); return (await r.json()).data; };
@@ -20,8 +20,13 @@ const go = {
   Help: () => { if (location.pathname !== '/help') history.pushState({}, '', '/help'); main.innerHTML = '<h1>Help</h1><p>Ask us anything about your orders and we will answer soon</p><button id="privacy">Privacy</button>'; },
   'Log out': () => { fetch('/api/logout', { method: 'POST' }); main.innerHTML = '<h1>Good bye</h1>'; },
 };
-const draw = (count) => { nav.replaceChildren(...Object.keys(go).map((name) => { const b = document.createElement(menu === 'box' ? 'div' : 'button'); b.className = 'box'; b.textContent = name + (name === 'Messages' && count ? ' ' + count : ''); b[menu === 'down' ? 'onmousedown' : 'onclick'] = () => { nav.className = ''; go[name](); }; return b; })); };
+const isTabs = menu === 'tabs' || menu === 'twins', choose = (b) => { if (isTabs) for (const x of nav.children) x.setAttribute('aria-selected', x === b); };
+if (menu === 'over') nav.className = 'over';
+nav.onkeydown = (e) => { if (isTabs && e.key === 'ArrowRight') { const next = document.activeElement.nextSibling; if (menu === 'twins') { next.click(); next.focus(); } else { next.focus(); next.click(); } } };
+const draw = (count) => { nav.replaceChildren(...Object.keys(go).map((name) => { const b = document.createElement(menu === 'box' ? 'div' : 'button'); b.className = 'box'; b.textContent = name + (name === 'Messages' && count ? ' ' + count : ''); b[menu === 'down' ? 'onmousedown' : 'onclick'] = () => { if (menu !== 'over') nav.className = ''; choose(b); go[menu === 'twins' ? 'Dashboard' : name](); }; return b; })); if (isTabs) { nav.setAttribute('role', 'tablist'); [...nav.children].forEach((x, i) => { x.setAttribute('role', 'tab'); x.tabIndex = i ? -1 : 0; }); choose(nav.firstChild); } if (menu === 'pick') { const s = document.createElement('select'); s.append(...Object.keys(go).map((n) => new Option(n))); s.onchange = () => go[s.value](); nav.replaceChildren(s); } };
 document.addEventListener('click', (e) => { const on = e.target.id; if (on === 'burger') nav.className = 'out'; if (on === 'store') fetch('/save/settings', { method: 'POST' }); if (on === 'privacy') main.innerHTML = '<h1>Privacy</h1><p>Nobody else can see your address or your telephone number</p>'; if (e.target.textContent === 'Close') e.target.closest('dialog').close(); });
+const more = () => document.body.insertAdjacentHTML('beforeend', Array.from({ length: 40 }, (_, i) => '<p>Part ' + 'abcdefgh'[i % 8] + ' of the long text about this shop and everything it sells to people</p>').join(''));
+if (q.get('text') === 'big') more(); if (/clock|news/.test(q.get('text'))) { const p = document.body.appendChild(document.createElement('p')); setInterval(() => { p.textContent = q.get('text') === 'clock' ? 'Open for ' + Date.now() + ' ms' : 'News: ' + Math.random().toString(36).replace(/[^a-z]/g, ''); }, 100); } if (q.get('text') === 'late') setTimeout(more, 4000);
 if (menu === 'twice') new MutationObserver(() => { if (main.querySelector('li') && !main.querySelector('p button')) main.insertAdjacentHTML('beforeend', '<p><button>Settings</button></p>'); }).observe(main, { childList: true });
 if (menu === 'data') get('/api/orders').then(() => draw(0), () => {}); else { draw(0); get('/api/talks').then((t) => draw(t.length), () => draw(0)); }
 Promise.resolve(location.pathname === '/help' ? go.Help() : go.Dashboard()).finally(() => { document.title = 'ready'; });
