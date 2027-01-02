@@ -1,7 +1,7 @@
 // Checks every message from a view. The page is not trusted: it may send anything.
 import type { State } from '../core/states.ts';
 import type { FromView } from '../page/link.ts';
-import { MAX_NAME, MAX_STEPS, type Step } from '../page/steps.ts';
+import { MAX_NAME, MAX_PATH, MAX_STEPS, type Step } from '../page/steps.ts';
 import type { Seen } from '../core/warnings.ts';
 
 const isText = (v: unknown, max = 2_000): v is string => typeof v === 'string' && v.length <= max;
@@ -13,8 +13,8 @@ function readSeen(s: any): Seen | null {
 }
 /** Clicks that a page reported, or null when they are not what they should be. */
 export function readSteps(all: unknown): Step[] | null {
-  const isStep = (s: any) => s && isText(s.kind, MAX_NAME) && s.kind !== '' && isText(s.name, MAX_NAME) && isText(s.id, MAX_NAME) && isNumber(s.nth) && isNumber(s.of);
-  return Array.isArray(all) && all.length <= MAX_STEPS && all.every(isStep) ? all.map(({ kind, name, id, nth, of }) => ({ kind, name, id, nth, of })) : null;
+  const isStep = (s: any) => s && isText(s.kind, MAX_NAME) && s.kind !== '' && isText(s.name, MAX_NAME) && isText(s.id, MAX_NAME) && isText(s.path, MAX_PATH) && isNumber(s.nth) && isNumber(s.of);
+  return Array.isArray(all) && all.length <= MAX_STEPS && all.every(isStep) ? all.map(({ kind, name, id, path, nth, of }) => ({ kind, name, id, path, nth, of })) : null;
 }
 
 export function readMessage(data: any, code: string, state: State): FromView | null {

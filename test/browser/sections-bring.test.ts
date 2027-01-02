@@ -25,7 +25,7 @@ test.each(['error', 'original'] as const)('the other views follow %s to a sectio
 
 test('the other views follow to another address', async () => {
   const { board } = await t.after('/');
-  await clickAt(board, 'missing', 'nav > :nth-child(5)', false); // Help
+  await clickAt(board, 'missing', 'nav > :nth-child(6)', false); // Help
   await bring(board.page).click(); await sleep(200); await board.until('done');
   expect(await heads(board)).toEqual(['Help']);
   expect(await Promise.all(STATES.map((s) => board.view(s).evaluate(() => location.pathname)))).toEqual(STATES.map(() => '/help'));

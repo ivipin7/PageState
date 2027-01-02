@@ -10,11 +10,13 @@ export interface Step {
   name: string;
   /** The ID that the app gave it, if there is one. */
   id: string;
-  /** Which one it was, of all that look the same. */
+  /** The tags around it. A menu and a list may both have a "Messages", and the list may be empty in another state. */
+  path: string;
+  /** Which one it was, of all with this name and these tags around them. */
   nth: number;
   of: number;
 }
-export const MAX_STEPS = 12, MAX_NAME = 100;
+export const MAX_STEPS = 12, MAX_NAME = 100, MAX_PATH = 500;
 /** Where a page is: its address, the clicks since that address, and the names of all clicks since it loaded. */
 export interface Where { address: string; steps: Step[]; at: string }
 export const placeKey = (steps: readonly Step[]) => JSON.stringify(steps.map((s) => s.name || s.id || s.kind));
@@ -29,6 +31,8 @@ const clean = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, MAX_NA
 const withoutNumbers = (name: string) => clean(name.replace(/\p{N}+/gu, ''));
 const nameOf = (el: HTMLElement) => clean(el.getAttribute('aria-label') || el.innerText || (el as HTMLInputElement).value || el.title || el.querySelector('img')?.alt || '');
 const kindOf = (el: Element) => el.getAttribute('role') ?? el.localName;
+/** Such as "button li ul nav body". */
+const pathOf = (el: Element) => { const tags: string[] = []; for (let e: Element | null = el; e; e = e.parentElement) tags.push(e.localName); return tags.join(' ').slice(0, MAX_PATH); };
 const isPointer = (el: Element) => getComputedStyle(el).cursor === 'pointer';
 const isThere = (el: HTMLElement) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !el.matches(':disabled, [aria-disabled=true]') && el.getBoundingClientRect().width > 0;
 
@@ -58,13 +62,17 @@ function describe(from: Element | undefined): Step | null {
   if (SIGN_OUT.test(name) || (link && (isLogout(link.href) || link.download || /^_blank$/i.test(link.target)))) return null;
   // A form is sent with what somebody typed, and that is not known here.
   if (el.matches('form [type=submit], form button:not([type])')) return null;
-  const same = named(kind, (n) => n === name);
-  return { kind, name, id: el.id.slice(0, MAX_NAME), nth: Math.max(0, same.indexOf(el)), of: Math.max(1, same.length) };
+  const path = pathOf(el), same = named(kind, (n) => n === name).filter((other) => pathOf(other) === path);
+  return { kind, name, id: el.id.slice(0, MAX_NAME), path, nth: Math.max(0, same.indexOf(el)), of: Math.max(1, same.length) };
 }
 
 /** Finds the same thing in this copy of the page, or nothing. It never guesses between two. */
 export function find(step: Step, isLong = false): HTMLElement | null {
-  const pick = (all: HTMLElement[]) => (all.length === step.of ? all[step.nth] ?? null : null);
+  const pick = (all: HTMLElement[]) => {
+    const same = all.filter((el) => pathOf(el) === step.path);
+    if (same.length === step.of) return same[step.nth] ?? null;
+    return all.length === 1 && step.of === 1 ? all[0] : null; // the page is built a little differently here
+  };
   const plain = withoutNumbers(step.name);
   return pick(named(step.kind, (n) => n === step.name))
     ?? (step.id ? ((el) => (el && kindOf(el) === step.kind && isThere(el) ? el : null))(document.getElementById(step.id)) : null)

@@ -89,10 +89,10 @@ test('only a missing answer makes a view doubtful, not a report that was blocked
 });
 
 test('clicks that a page reports are checked, because the page is not trusted', () => {
-  const step = { kind: 'button', name: 'Settings', id: '', nth: 0, of: 1 };
+  const step = { kind: 'button', name: 'Settings', id: '', path: 'button nav body html', nth: 0, of: 1 };
   expect(readSteps([{ ...step, more: 'x' }])).toEqual([step]);
   expect(readSteps([])).toEqual([]);
-  for (const bad of [null, {}, 'Settings', [null], [{ ...step, kind: '' }], [{ ...step, name: 5 }], [{ ...step, name: 'x'.repeat(101) }], [{ ...step, nth: -1 }], Array(13).fill(step)]) expect(readSteps(bad), JSON.stringify(bad)?.slice(0, 60)).toBe(null);
+  for (const bad of [null, {}, 'Settings', [null], [{ ...step, kind: '' }], [{ ...step, name: 5 }], [{ ...step, name: 'x'.repeat(101) }], [{ ...step, path: null }], [{ ...step, nth: -1 }], Array(13).fill(step)]) expect(readSteps(bad), JSON.stringify(bad)?.slice(0, 60)).toBe(null);
   const where = (more: object) => readMessage({ type: 'where', code: 'c', state: 'slow', where: { address: 'http://localhost:1/', steps: [step], at: '["Settings"]', ...more } }, 'c', 'slow');
   expect(where({})).toMatchObject({ where: { steps: [step] } });
   expect([where({ address: 'nowhere' }), where({ steps: 1 }), where({ at: 1 })]).toEqual([null, null, null]);

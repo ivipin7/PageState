@@ -22,7 +22,8 @@ export interface View {
   gone: boolean;
   /** The slow view received its data. */
   released: boolean;
-  blocked: { what: string; why: string; missed: boolean; early: boolean; byUser: boolean }[];
+  /** `onTheWay`: while the clicks were repeated. */
+  blocked: { what: string; why: string; missed: boolean; early: boolean; byUser: boolean; onTheWay?: boolean }[];
   changed: Map<string, string[]>;
   /** What a person can see, or null until the page is quiet. */
   seen: Seen | null;
@@ -498,14 +499,14 @@ export class Session {
     else if (m.type === 'where') {
       if (new URL(m.where.address).origin !== this.site.origin) return;
       // What went wrong on the way belongs to the section before.
-      if (!view.quiet && m.where.at !== (view.where?.at ?? START)) view.errors.forEach((e) => { e.before = true; });
+      if (!view.touched && m.where.at !== (view.where?.at ?? START)) view.errors.forEach((e) => { e.before = true; });
       view.where = m.where;
     }
     else if (m.type === 'gave-up') { if (view.state === 'slow' && !view.released && !view.waited && !(view.touched && view.seen && view.seen.path !== m.seen.path)) view.waited = m.seen; }
     else if (m.type === 'error') view.errors.push(m.error);
     else if (m.type === 'touched') view.touched = true;
     else if (m.type === 'worker') void this.sawWorker();
-    else if (m.type === 'blocked') view.blocked.push({ what: m.what, why: m.why, missed: m.missed === true, early: !view.quiet, byUser: view.touched && !view.blocked.some((b) => b.what === m.what && !b.byUser) });
+    else if (m.type === 'blocked') view.blocked.push({ what: m.what, why: m.why, missed: m.missed === true, early: !view.quiet, onTheWay: !view.quiet && this.phase === 'going', byUser: view.touched && !view.blocked.some((b) => b.what === m.what && !b.byUser) });
     else if (m.type === 'changed') { view.changed.set(m.request, m.fields); if (view.state === 'error') view.tries.set(m.request, [...(view.tries.get(m.request) ?? []), performance.now()]); }
     else if (m.type === 'recorded') this.keep(m.answer, view.state);
     for (const w of [...this.waiting]) if (w.state === view.state && w.type === m.type) { this.waiting.splice(this.waiting.indexOf(w), 1); w.done(m); }

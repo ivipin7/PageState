@@ -1,9 +1,9 @@
-// The first screen, shown once. It says what PageStates reads, and nothing is read before the user agrees.
+// The first screen, shown once, and again when PageStates reads something new. It says what PageStates reads, and nothing is read before the user agrees.
 import { PRIVACY } from '../consent.ts';
 
 export const Welcome = ({ agree }: { agree: () => void }) => (
   <main class="welcome">
-    <h1>Before your first board</h1>
+    <h1>Before the board opens</h1>
     <p>PageStates shows six live copies of your page side by side, such as empty, slow or with a server error, so that you see what breaks. To do that, it reads the following, only on <code>localhost</code> and <code>127.0.0.1</code>:</p>
     <ul>
       <li><strong>Your page and the answers to its requests,</strong> while a board is open, to show each state and to point out problems.</li>

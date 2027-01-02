@@ -77,6 +77,7 @@ main { --view: max(300px, (100dvh - 250px) * .8); display: grid; grid-template-c
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mark); }
 .tabs button:focus-visible { outline-offset: -3px; }
 .about { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: 40px; padding-block: 0 8px; }
+.about .bring { margin-inline-start: auto; }
 .warnings { flex: 1 1 100%; order: 1; margin: 0; padding: 0; list-style: none; }
 .warnings li { overflow-wrap: anywhere; }
 .is-open > main { position: relative; flex: 1; min-height: 0; overflow: hidden; align-content: start; }

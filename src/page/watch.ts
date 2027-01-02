@@ -26,11 +26,13 @@ export function watchPage(engine: Engine, trail: Trail, tell: (m: FromView) => v
     if (text !== sent) { sent = text; tell({ type: 'seen', seen }); }
   };
   // The clicks that lead to the place the board is about. The page is not quiet before it is there.
-  let steps: Step[] = [], patience = PATIENCE, isWalking = false, since = 0, done = 0, whole: Step[] = [];
+  let steps: Step[] = [], patience = PATIENCE, isWalking = false, since = 0, done = 0, whole: Step[] = [], missed: Step[] = [];
   const arrive = (missing: string | null) => {
     // All views that got there are at the same place, also when one of them did not need every click.
     if (missing !== null && done) trail.isAt([...whole, { ...whole[0], name: 'somewhere else' }]);
     else if (missing === null && done < whole.length) trail.isAt(whole);
+    // The button may come later, for example when the app has given up asking, or when Slow gets its data.
+    missed = missing !== null && !done ? whole : [];
     steps = []; isWalking = false; isNew = true; tell({ type: 'arrived', missing, seen: look() });
   };
   const walk = (now: number) => {
@@ -58,7 +60,16 @@ export function watchPage(engine: Engine, trail: Trail, tell: (m: FromView) => v
     isQuiet = true; report(); tell({ type: 'where', where: trail.where }); tell({ type: 'quiet' });
   };
   let timer = setInterval(tick, 100);
-  setInterval(() => { if (isQuiet) report(); }, 1_000);
+  const go = (all: Step[], longest = PATIENCE) => {
+    if (!all.length) return;
+    steps = whole = all; patience = longest; missed = []; isWalking = true; isQuiet = false; since = done = loaded = 0; last = performance.now();
+    clearInterval(timer); timer = setInterval(tick, 100);
+  };
+  setInterval(() => {
+    if (!isQuiet) return;
+    report();
+    if (missed.length && !isTouched && find(missed[0], engine.state === 'long')) go(missed);
+  }, 1_000);
   for (const type of ['popstate', 'hashchange']) window.addEventListener(type, () => { isNew = true; });
 
   // The page is as it was while it waited: it hears about this only afterwards.
@@ -77,11 +88,7 @@ export function watchPage(engine: Engine, trail: Trail, tell: (m: FromView) => v
   listen();
   watchErrors(tell);
   return {
-    go(all, longest = PATIENCE) {
-      if (!all.length) return;
-      steps = whole = all; patience = longest; isWalking = true; isQuiet = false; since = done = loaded = 0; last = performance.now();
-      clearInterval(timer); timer = setInterval(tick, 100);
-    },
+    go,
     here(all) { trail.isAt(all); listen(); isNew = true; sent = ''; report(); },
   };
 }

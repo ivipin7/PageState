@@ -40,7 +40,7 @@ test('only names of buttons, never what somebody typed or switched, and the page
   await app.locator('#search').click(); await app.keyboard.type('my secret words'); await app.locator('#dark').click(); await app.locator('label').click({ position: { x: 30, y: 5 } });
   await click(app, 'Settings'); await sleep(300);
   const { steps, address } = await known(app);
-  expect(steps).toEqual([{ kind: 'button', name: 'Settings', id: '', nth: 0, of: 1 }]);
+  expect(steps).toEqual([{ kind: 'button', name: 'Settings', id: '', path: 'button nav body html', nth: 0, of: 1 }]);
   expect(JSON.stringify([steps, address])).not.toContain('secret');
   expect(await app.evaluate(() => Object.keys(window).filter((k) => /pagestates/i.test(k)))).toEqual([]);
   // A page that loads again starts from nothing.

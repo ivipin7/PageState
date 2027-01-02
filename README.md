@@ -90,7 +90,7 @@ It can't do these things yet:
 - Change data that the server put into the page before it arrived, as the Next.js App Router often does. The board tells you when it finds no requests.
 - Simulate live connections, such as WebSocket.
 - Show phone width.
-- Go to a section that needs something typed first, or whose button is missing in that state. Then the view says which button was not there.
+- Go to a section that needs something typed first, or whose button is missing in that state. Then the view says which button was not there. A section that asks for its data with a POST opens, but without that data.
 - Notice text that runs over other text, or a crash inside a web component. You have to spot those yourself.
 
 Not tested yet: macOS, apps that already use Mock Service Worker, and live code updates in every framework.

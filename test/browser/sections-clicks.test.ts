@@ -1,7 +1,7 @@
 // Which clicks are repeated, and which are not.
 import { expect, test } from 'vitest';
 import { openApp, openBoard, sleep } from './harness.ts';
-import { click, heads, setUp, steps } from './sections.ts';
+import { click, heads, note, setUp, steps } from './sections.ts';
 
 const t = setUp();
 const isElsewhere = (page: import('playwright-core').Page) => page.locator('#elsewhere').isVisible();
@@ -26,6 +26,13 @@ test('saving is not repeated, and nothing reaches the server', async () => {
   expect(await heads(board)).toEqual(['Settings']);
   expect(await steps(board)).toEqual(['Settings']);
   expect(t.server.writes).toHaveLength(1);
+});
+
+test('a section that asks for its data with a POST opens, and Original says what it did not get', async () => {
+  const { board } = await t.after('/', 'Reports');
+  expect(await heads(board)).toEqual(['Reports']);
+  expect(t.server.writes).toEqual(['POST /query']); // the tab
+  expect(await note(board, 'original')).toBe('This view asked for something new, so part of it may look wrong.');
 });
 
 test('signing out is never repeated, and the board says that the tab shows something else', async () => {

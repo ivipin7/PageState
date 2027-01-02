@@ -15,12 +15,14 @@ const go = {
   Dashboard: () => section('<h1>Orders</h1>', '/api/orders', 'Loading orders…', 'You have no orders yet', 'Your orders did not load. Try again later.', ' <button>Open</button>'),
   Messages: () => section('<h1>Messages</h1><p>Talk with the people who bought something</p>', '/api/talks', 'Loading messages…', 'Nobody wrote to you yet', 'Your messages did not load. Try again later.'),
   Settings: () => section('<h1>Settings</h1><p>Change how the app looks and who can see your profile</p><button id="privacy">Privacy</button> <button id="store">Save changes</button>', '/api/devices', 'Loading your devices…', 'No devices are connected', 'Your devices did not load. Try again later.'),
+  Reports: () => { main.innerHTML = '<h1>Reports</h1><p>How many things people bought this month</p>'; fetch('/query', { method: 'POST', body: 'reports' }); },
   About: () => document.querySelector('dialog').showModal(),
   Help: () => { if (location.pathname !== '/help') history.pushState({}, '', '/help'); main.innerHTML = '<h1>Help</h1><p>Ask us anything about your orders and we will answer soon</p><button id="privacy">Privacy</button>'; },
   'Log out': () => { fetch('/api/logout', { method: 'POST' }); main.innerHTML = '<h1>Good bye</h1>'; },
 };
 const draw = (count) => { nav.replaceChildren(...Object.keys(go).map((name) => { const b = document.createElement(menu === 'box' ? 'div' : 'button'); b.className = 'box'; b.textContent = name + (name === 'Messages' && count ? ' ' + count : ''); b[menu === 'down' ? 'onmousedown' : 'onclick'] = () => { nav.className = ''; go[name](); }; return b; })); };
 document.addEventListener('click', (e) => { const on = e.target.id; if (on === 'burger') nav.className = 'out'; if (on === 'store') fetch('/save/settings', { method: 'POST' }); if (on === 'privacy') main.innerHTML = '<h1>Privacy</h1><p>Nobody else can see your address or your telephone number</p>'; if (e.target.textContent === 'Close') e.target.closest('dialog').close(); });
+if (menu === 'twice') new MutationObserver(() => { if (main.querySelector('li') && !main.querySelector('p button')) main.insertAdjacentHTML('beforeend', '<p><button>Settings</button></p>'); }).observe(main, { childList: true });
 if (menu === 'data') get('/api/orders').then(() => draw(0), () => {}); else { draw(0); get('/api/talks').then((t) => draw(t.length), () => draw(0)); }
 Promise.resolve(location.pathname === '/help' ? go.Help() : go.Dashboard()).finally(() => { document.title = 'ready'; });
 </script>`;
