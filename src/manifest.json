@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PageStates",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "See six live states of your page side by side: empty, slow, server error, long text and missing data.",
   "minimum_chrome_version": "130",
   "permissions": ["activeTab", "scripting", "declarativeNetRequest", "storage"],

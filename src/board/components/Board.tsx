@@ -4,7 +4,7 @@ import { STATES, type State } from '../../core/states.ts';
 import { feedbackLink } from '../feedback.ts';
 import { findRequests } from '../found.ts';
 import type { Session } from '../session.ts';
-import { ALL_OFF, INTRO, isCounted, list, LOGIN_RAN_OUT, MEANS, NAMES, NO_REQUESTS, noteFor, progress, WORKER } from '../text.ts';
+import { ALL_OFF, ELSEWHERE, INTRO, isCounted, list, LOGIN_RAN_OUT, MEANS, NAMES, NO_REQUESTS, noteFor, progress, WORKER } from '../text.ts';
 import { Actions } from './Actions.tsx';
 import { Card } from './Card.tsx';
 import { RequestChoices } from './Choices.tsx';
@@ -57,13 +57,13 @@ export function Board({ session, boxes, watch }: { session: Session; boxes: Map<
   const nothingOn = done && !requests.some((r) => r.on);
   const warnings = (open && session.warnings.get(open)) || [];
   const note = open && noteFor(session, open), blocked = open ? session.views.get(open)?.blocked.map((b) => b.what) ?? [] : [];
-  const gone = session.phase === 'stopped' && !session.views.size;
+  const gone = session.phase === 'stopped' && !session.views.size, section = session.place.steps.at(-1)?.name;
   return (
     <div id="board" class={open ? 'is-open' : ''}>
       <header class="top">
         {open
           ? <><button type="button" id="back" onClick={() => session.show(null)}><svg viewBox="0 0 7 12" aria-hidden="true"><path d="M6 1 1 6l5 5" /></svg>All six views</button><Tabs session={session} open={open} /></>
-          : <><h1>PageStates</h1><span id="address">{session.site.host}{session.site.pathname}</span></>}
+          : <><h1>PageStates</h1><span id="address">{session.site.host}{new URL(session.place.address).pathname}{section && <> › {section}</>}</span></>}
         <div class="tools">
           {session.phase !== 'stopped' && <p id="status" role="status">{progress(session)}</p>}
           {!open && <RequestChoices found={requests} choose={(n, v) => session.chooseRequest(n, v)} />}
@@ -75,6 +75,7 @@ export function Board({ session, boxes, watch }: { session: Session; boxes: Map<
       {open && <div class="about"><p><strong>{MEANS[open]}.</strong> {note?.text}{note?.detail && <small>{/[.…]$/.test(note.text) ? ' ' : ' – '}{note.detail}</small>}</p>{!!warnings.length && <FullWarnings all={warnings} />}<Actions session={session} state={open} /></div>}
       {session.loginRanOut && <div class="alert" role="alert"><p><strong>{LOGIN_RAN_OUT}</strong> Load the views again to use a new login.</p></div>}
       {!open && nothingOn && <p class="notice" id="nothing">{requests.length ? ALL_OFF : NO_REQUESTS}</p>}
+      {!open && session.isElsewhere && session.phase === 'done' && <p class="notice" id="elsewhere">{ELSEWHERE}</p>}
       {!open && intro && !gone && <p class="notice" id="intro">{INTRO}</p>}
       <p class="notice" id="note" hidden={!session.usesWorker || !!open}>{session.usesWorker ? WORKER : ''}</p>
       <main id="views" hidden={gone}>{STATES.map((s) => <Card key={s} session={session} state={s} boxes={boxes} dimmed={s !== 'original' && nothingOn} />)}</main>

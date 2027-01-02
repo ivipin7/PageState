@@ -1,12 +1,18 @@
 // Opens a board, and cleans up after it. It keeps nothing in memory, so the browser may stop it at any time.
 import { deleteCopies, mayHaveCopies } from './copies.ts';
 import { boardTabs, turnOffAll } from './rules.ts';
-import { removeScripts } from './scripts.ts';
+import { removeScripts, addTrail } from './scripts.ts';
+import { hasAgreed } from './board/consent.ts';
 
 chrome.action.onClicked.addListener(async (tab) => {
   const query = new URLSearchParams({ url: tab.url ?? '', tab: String(tab.id ?? '') });
   await chrome.tabs.create({ url: `board.html?${query}`, index: tab.index + 1, openerTabId: tab.id });
 });
+
+// Clicks are remembered from the moment the user agrees. An update of the extension removes its scripts, so they are added again.
+const remember = async () => { if (await hasAgreed()) await addTrail(); };
+chrome.storage.local.onChanged.addListener((changed) => { if (changed.agreedTo) void remember(); });
+chrome.runtime.onInstalled.addListener(() => void remember());
 
 chrome.tabs.onRemoved.addListener((tabId) => void cleanUp(tabId));
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {

@@ -19,7 +19,8 @@ export class Engine {
   private arrived = gate();
   private released = gate();
   private held: ReturnType<typeof gate> | null = null;
-  private hasRecording = false;
+  /** Until then, a simulated view waits. */
+  hasRecording = false;
   private open = new Set<Asked>();
   private started = new WeakMap<Asked, number>();
   private late = new Set<Asked>();

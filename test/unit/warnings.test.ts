@@ -145,3 +145,20 @@ test('an app that tries again has not given up', () => {
   expect(isStillTrying([0, 1000, 3000], 6900)).toBe(true);
   expect(isStillTrying([0, 1000, 3000, 7000], 17_600)).toBe(false);
 });
+
+test('a view in another section than Original is only judged by itself', () => {
+  const alone = (state: State, view: Look, others: Looks = {}) => findWarnings(state, { original, slow, empty, ...others, [state]: view }, () => TEXTS, true).map((w) => `${w.kind}: ${w.text}`);
+  const settings = [...MENU, 'Settings', 'Change how the shop looks', 'You have no orders yet'];
+  expect(judge('error', look(settings))).toEqual(['says-empty: Says “You have no orders yet”, like Empty']);
+  expect(alone('error', look(settings))).toEqual([]);
+  expect(alone('error', look(original.seen.lines))).toEqual([]);
+  // A logged error and other words are no crash. An empty page with an error is one, and so is a word from the code.
+  expect(alone('missing', look(settings, { errors: [mistake('logged', 'Error', 'Something small')] }))).toEqual([]);
+  expect(alone('missing', look([], { drawn: 0, errors: [mistake('uncaught')] }))).toEqual(["crashed: Crashed: Cannot read properties of null (reading 'split')"]);
+  expect(alone('missing', look([...settings, 'null']))).toEqual(['code-word: Shows the word “null”']);
+});
+
+test('an error from before the section opened is not said about the section', () => {
+  expect(judge('missing', look(original.seen.lines, { errors: [mistake('uncaught')] }))).toEqual(["error: An error happened: Cannot read properties of null (reading 'split')"]);
+  expect(judge('missing', look(original.seen.lines, { errors: [{ ...mistake('uncaught'), before: true }] }))).toEqual([]);
+});

@@ -28,6 +28,7 @@ export const LOGIN_RAN_OUT = 'Your login ran out on this board. Your own tab is 
 export const TAKES_LONG = 'Your app needs a while to answer. Still waiting…';
 export const WORKER_STOPPED = 'This app uses a web worker, which is stopped here.';
 export const RESTLESS = 'This view keeps loading, so it could not be checked.';
+export const ELSEWHERE = 'Your tab shows another part of your app. Go there in one view, then press “Bring the other views here”.';
 export const NOT_YET = 'One moment. Saving is not blocked yet.';
 
 /** True when a view that should differ from Original had nothing to change. */
@@ -46,6 +47,7 @@ export function noteFor(session: Session, state: State): Note | null {
   if (view.gone) return { text: view.ready ? 'This view left your app.' : 'Could not simulate this state.', fix: 'reload' };
   if (state === 'original' && session.open === state && !session.isProtected) return { text: NOT_YET };
   if (state !== 'original' && session.isRestless(view)) return { text: RESTLESS, detail: 'The page loads itself again and again, or never finishes.' };
+  if (view.lost !== null) return { text: view.lost ? `Could not get to the same place: “${view.lost}” was not there.` : 'Could not get to the same place: a button was not there.' };
   const last = view.blocked.at(-1);
   if (last?.what === 'New tab') return { text: 'Not opened. A new tab would be your real app.' };
   // Before "nothing to change": without an answer, nobody knows what the page has.
@@ -68,6 +70,7 @@ export function progress(session: Session): string {
     case 'starting': return session.takesLong ? TAKES_LONG : 'Starting…';
     case 'loading': return session.takesLong && !session.views.get('original')?.ready ? TAKES_LONG : 'Loading your page…';
     case 'protecting': return 'Blocking saves…';
+    case 'going': return 'Going to the same place…';
     case 'simulating': return loading;
     // Never a result before every view has one: "Nothing stood out" would be wrong.
     case 'done': return session.isLoading ? loading : session.isSettled ? summary(session) : 'Server error is still trying…';
@@ -79,6 +82,6 @@ export const isCounted = (w: Warning) => w.kind !== 'no-effect';
 function summary(session: Session): string {
   if (![...session.facts.values()].some((f) => f.changed.size)) return 'Ready';
   const count = [...session.warnings.values()].flat().filter(isCounted).length;
-  if (!count && [...session.views.values()].some((v) => (v.state !== 'original' || !v.seen) && (v.gone || session.isRestless(v)))) return 'Not every view could be checked. Look through the views yourself.';
+  if (!count && [...session.views.values()].some((v) => (v.state !== 'original' || !v.seen) && (v.gone || v.lost !== null || session.isRestless(v)))) return 'Not every view could be checked. Look through the views yourself.';
   return count ? `${count} ${count === 1 ? 'thing' : 'things'} to look at` : 'Nothing stood out. Look through the views yourself: only you know if they are right.';
 }

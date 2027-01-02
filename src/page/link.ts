@@ -2,6 +2,7 @@
 import type { Recorded } from '../core/match.ts';
 import type { State } from '../core/states.ts';
 import type { PageError, Seen } from '../core/warnings.ts';
+import type { Step, Where } from './steps.ts';
 
 export const TAG = 'pagestates';
 /** What a view reports when it stopped a worker, or did not start one. */
@@ -38,6 +39,8 @@ export type FromView =
   | { type: 'gave-up'; seen: Seen } // Slow: the page stopped waiting for data. This is what it showed until then
   | { type: 'error'; error: PageError }
   | { type: 'touched' } // the user clicked or typed in this view
+  | { type: 'where'; where: Where } // where in the app this view is now, sent when that changes
+  | { type: 'arrived'; missing: string | null; seen: Seen } // the clicks were repeated, or this button was not there
   | { type: 'alive' } // sent every second, so the board notices a freeze, and when the board asks
   | { type: 'escape' } // Esc was pressed, and the page did not use it
   | { type: 'worker' } // the app uses a service worker or a shared worker
@@ -46,7 +49,9 @@ export type FromView =
   | { type: 'changed'; request: string; fields: string[] };
 
 export type FromBoard =
-  | { type: 'recording'; answers: Recorded[]; choices: Record<string, boolean>; skip: string[] }
+  | { type: 'recording'; answers: Recorded[]; choices: Record<string, boolean>; skip: string[]; steps: Step[] }
+  | { type: 'go'; steps: Step[]; patience: number } // repeat these clicks now
+  | { type: 'here'; steps: Step[] } // the other views follow to where this view is
   | { type: 'more'; answer: Recorded }
   | { type: 'there' } // is a page of the app still in this view?
   | { type: 'hold' }

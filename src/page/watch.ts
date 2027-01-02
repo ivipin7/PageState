@@ -2,17 +2,20 @@
 import type { PageError, Seen } from '../core/warnings.ts';
 import type { Engine } from './engine.ts';
 import type { FromView } from './link.ts';
+import { find, press, type Step, type Trail } from './steps.ts';
 
 const later = setTimeout; // kept here, because a page may replace it
 const STILL = 2_000, LONGEST_WAIT = 10_000;
+const SETTLED = 500, RESTLESS = 2_000, PATIENCE = 5_000; // between two repeated clicks, and for a button that is not there yet
 const MAX_LINES = 3_000, MAX_LINE = 300, MAX_ELEMENTS = 3_000, MAX_ERRORS = 20;
 const NOT_DRAWN = /^(script|style|template|noscript|link|meta|br)$/;
 const PICTURES = /^(img|svg|canvas|video|picture|progress|meter|iframe|input|select|textarea)$/;
 // Google's language chooser. It loads in its own time and sometimes not at all, so one view has it and the next one does not.
 const CHOOSER = '.goog-te-gadget';
 
+export interface Watch { go(steps: Step[], patience?: number): void; here(steps: Step[]): void }
 /** Quiet: no data request is waiting, and the text has not changed for 2 seconds. A clock never stops, so there is a limit. */
-export function watchPage(engine: Engine, tell: (m: FromView) => void) {
+export function watchPage(engine: Engine, trail: Trail, tell: (m: FromView) => void): Watch {
   let last = performance.now(), loaded = 0, isQuiet = false, isNew = true, sent = '';
   new MutationObserver(() => { last = performance.now(); isNew = true; }).observe(document, { subtree: true, childList: true, characterData: true });
   new MutationObserver(() => { isNew = true; }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
@@ -22,15 +25,39 @@ export function watchPage(engine: Engine, tell: (m: FromView) => void) {
     const seen = look(), text = JSON.stringify(seen);
     if (text !== sent) { sent = text; tell({ type: 'seen', seen }); }
   };
-  const timer = setInterval(() => {
+  // The clicks that lead to the place the board is about. The page is not quiet before it is there.
+  let steps: Step[] = [], patience = PATIENCE, isWalking = false, since = 0, done = 0, whole: Step[] = [];
+  const arrive = (missing: string | null) => {
+    // All views that got there are at the same place, also when one of them did not need every click.
+    if (missing !== null && done) trail.isAt([...whole, { ...whole[0], name: 'somewhere else' }]);
+    else if (missing === null && done < whole.length) trail.isAt(whole);
+    steps = []; isWalking = false; isNew = true; tell({ type: 'arrived', missing, seen: look() });
+  };
+  const walk = (now: number) => {
+    if (!steps.length) return arrive(null);
+    // What is missing may be there in a narrow window only, such as "Menu". Then the next one counts.
+    for (const [i, step] of steps.entries()) {
+      const button = find(step, engine.state === 'long');
+      if (!button) continue;
+      if (!done) report(); // how the page looked before
+      steps = steps.slice(i + 1); done++; since = last = loaded = now;
+      trail.add(step); press(button);
+      return;
+    }
+    if (now - since > patience) arrive(steps[0].name);
+  };
+  const tick = () => {
     const now = performance.now();
     if (engine.pending) last = now;
-    if (document.readyState !== 'complete') return;
+    if (document.readyState !== 'complete' || !engine.hasRecording) return;
     loaded ||= now;
+    // A page with a clock never settles.
+    if (isWalking) { since ||= now; if (now - last >= SETTLED || (now - since > RESTLESS && !engine.pending) || now - since > patience) walk(now); return; }
     if (now - last < STILL && now - loaded < LONGEST_WAIT) return;
     clearInterval(timer);
-    isQuiet = true; report(); tell({ type: 'quiet' });
-  }, 100);
+    isQuiet = true; report(); tell({ type: 'where', where: trail.where }); tell({ type: 'quiet' });
+  };
+  let timer = setInterval(tick, 100);
   setInterval(() => { if (isQuiet) report(); }, 1_000);
   for (const type of ['popstate', 'hashchange']) window.addEventListener(type, () => { isNew = true; });
 
@@ -46,8 +73,17 @@ export function watchPage(engine: Engine, tell: (m: FromView) => void) {
 
   // From the first real click or key on, a change may come from the user.
   const touch = (e: Event) => { if (!e.isTrusted) return; isTouched = true; tell({ type: 'touched' }); for (const t of ['pointerdown', 'keydown']) window.removeEventListener(t, touch, true); };
-  for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, touch, true);
+  const listen = () => { isTouched = false; for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, touch, true); };
+  listen();
   watchErrors(tell);
+  return {
+    go(all, longest = PATIENCE) {
+      if (!all.length) return;
+      steps = whole = all; patience = longest; isWalking = true; isQuiet = false; since = done = loaded = 0; last = performance.now();
+      clearInterval(timer); timer = setInterval(tick, 100);
+    },
+    here(all) { trail.isAt(all); listen(); isNew = true; sent = ''; report(); },
+  };
 }
 
 /** Many frameworks catch an error themselves and only log it, so an uncaught error is not enough. */
@@ -66,10 +102,11 @@ function watchErrors(tell: (m: FromView) => void) {
   console.error = function (...all: unknown[]) { all.slice(0, 5).forEach((x) => note('logged', x)); return real.apply(this, all); };
 }
 
+/** The visible text, line by line. Text inside a shadow root is not part of this. That also leaves out the error windows of Vite and Next.js. */
+export const linesOf = (body: HTMLElement | null) => textOf(body).split(/[\n\t]+/).map((l) => l.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE)).filter(Boolean).slice(0, MAX_LINES);
+
 function look(): Seen {
-  const { body, scrollingElement: root } = document;
-  // Text inside a shadow root is not part of this. That also leaves out the error windows of Vite and Next.js.
-  const lines = textOf(body).split(/[\n\t]+/).map((l) => l.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE)).filter(Boolean).slice(0, MAX_LINES);
+  const { body, scrollingElement: root } = document, lines = linesOf(body);
   const route = /^#!?\//.test(location.hash) ? location.hash.split('?')[0] : '';
   return { lines, drawn: body ? countDrawn(body) : 0, busy: findBusy(), wider: root ? Math.max(0, root.scrollWidth - root.clientWidth) : 0, path: (location.pathname + route).slice(0, 1_000) };
 }

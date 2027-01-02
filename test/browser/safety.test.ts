@@ -10,7 +10,8 @@ beforeAll(async () => { [b, server] = await Promise.all([startBrowser(), startSe
 afterAll(async () => { await b?.close(); await server?.close(); });
 afterEach(() => b.closeTabs());
 beforeEach(() => { server.writes.length = 0; });
-const rulesNow = async () => { const p = await b.ctx.newPage(); await p.goto(`chrome-extension://${b.id}/board.html`); const n = await p.evaluate(async () => ({ rules: (await chrome.declarativeNetRequest.getSessionRules()).length, scripts: (await chrome.scripting.getRegisteredContentScripts()).length })); await p.close(); return n; };
+/** The script that remembers clicks in the user's own tabs stays, so it does not count. */
+const rulesNow = async () => { const p = await b.ctx.newPage(); await p.goto(`chrome-extension://${b.id}/board.html`); const n = await p.evaluate(async () => ({ rules: (await chrome.declarativeNetRequest.getSessionRules()).length, scripts: (await chrome.scripting.getRegisteredContentScripts()).filter((s) => s.id !== 'trail').length })); await p.close(); return n; };
 
 test('the real login, storage, databases and cookies survive signing out in every view', async () => {
   const url = `${server.origin}/storage`;

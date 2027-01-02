@@ -1,14 +1,16 @@
 // Runs one board, in the order that keeps the user's data safe. That order must never change.
 import type { Recorded } from '../core/match.ts';
 import { STATES, type State } from '../core/states.ts';
-import { findWarnings, isStillTrying, type Looks, type PageError, type Seen, type Warning } from '../core/warnings.ts';
+import { COMPARED, EQUAL, findWarnings, isStillTrying, shared, type Looks, type PageError, type Seen, type Warning } from '../core/warnings.ts';
 import { TAG, writeName, type FromBoard, type FromView } from '../page/link.ts';
 import type { Login, LoginAfterLoad } from '../page/prepare.ts';
+import { placeKey, type Step, type Where } from '../page/steps.ts';
+import type { Tab } from '../page/trail.ts';
 import { noteCopies } from '../copies.ts';
 import { areOn, turnOff, turnOffAll, turnOn } from '../rules.ts';
 import { addScripts } from '../scripts.ts';
 import { askedForMore, findTexts } from './found.ts';
-import { readMessage } from './messages.ts';
+import { readMessage, readSteps } from './messages.ts';
 
 export interface View {
   state: State;
@@ -39,12 +41,23 @@ export interface View {
   answers: boolean;
   /** This page crashed since it loaded. */
   crashed: boolean;
+  /** Which section `seen` belongs to. */
+  at: string;
+  /** Where the view is now, and where it was when it had loaded. */
+  where: Where | null;
+  home: Where | null;
+  /** The button that was not there when this view had to go to the place of the board. */
+  lost: string | null;
+  /** What was said in comparison with the other views, while all of them showed the same section. */
+  compared: Warning[];
   /** What the page before this one showed. It counts until this one is quiet too, so a reload does not take the result away. */
   last: (Facts & { until: number }) | null;
 }
 /** What a view showed by itself, and what happened in it. */
-export type Facts = Pick<View, 'seen' | 'waited' | 'errors' | 'changed' | 'blocked'>;
-export type Phase = 'starting' | 'loading' | 'protecting' | 'simulating' | 'done' | 'stopped';
+export type Facts = Pick<View, 'seen' | 'waited' | 'errors' | 'changed' | 'blocked' | 'at'>;
+export type Phase = 'starting' | 'loading' | 'protecting' | 'going' | 'simulating' | 'done' | 'stopped';
+/** What the board is about: an address, and the clicks that lead from there to a section without an address of its own. */
+export interface Place { address: string; steps: Step[] }
 /** `skip` are the fields that Missing data leaves alone, and `keepShort` the ones that Long text leaves alone. */
 export interface Choices { requests: Record<string, boolean>; skip: string[]; keepShort: string[] }
 export type FieldState = 'missing' | 'long';
@@ -59,8 +72,12 @@ export interface Options {
 
 const MAX_RECORDING = 50 * 1024 * 1024;
 const FROZEN_AFTER = 5_000;
+const LONGEST_WALK = 10_000, MOST_PAGES = 3;
 const LONGEST_LOAD = 60_000; // some development servers build a page only when it is asked for
 const PATIENCE = 15_000; // for an app that tries a failed request, or loads itself, again and again
+// How much of the words Original shares with the user's tab: surely the same section, and probably another one.
+const CLOSE = 0.9, FAR = 0.8, BETTER = 0.02;
+const START = placeKey([]);
 const SIMULATED = STATES.filter((s) => s !== 'original');
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 const isCrash = (w: Warning) => w.kind === 'crashed' || w.kind === 'replaced';
@@ -88,6 +105,14 @@ export class Session {
   loginRanOut = false;
   /** The app needs more than a few seconds to answer. */
   takesLong = false;
+  place: Place;
+  /** The user's tab shows something that the board could not open. */
+  isElsewhere = false;
+  private tab: Tab | null = null;
+  private tabKey: string | null = null;
+  /** What Original showed in each section, and what it shows now. */
+  private normal = new Map<string, Seen>();
+  private newest: Seen | null = null;
   private size = 0;
   private boardTab = 0;
   private safety: number[] = [];
@@ -98,8 +123,9 @@ export class Session {
   private lastSeen = new Map<State, number>();
   private lastLook = performance.now();
 
-  constructor(readonly options: Options, private place: (view: View) => void, private changedNow: () => void) {
+  constructor(readonly options: Options, private put: (view: View) => void, private changedNow: () => void) {
     this.site = new URL(options.address);
+    this.place = { address: options.address, steps: [] };
     this.without = options.without ?? [];
     window.addEventListener('message', (e) => this.hear(e));
     setInterval(() => { this.lookForFreeze(); this.lookForTries(); }, 1000);
@@ -120,6 +146,7 @@ export class Session {
       await addScripts();
       await this.copyLogin();
       if (this.usesWorker) await turnOn(['worker-logout'], this.boardTab, this.site.hostname);
+      await this.readTab();
       await this.load();
     } catch (e) { this.stop(words(e)); } finally { clearTimeout(patience); }
   }
@@ -131,7 +158,7 @@ export class Session {
     this.views.clear(); this.warnings.clear(); this.answers.length = 0; this.size = 0; this.problem = ''; this.loginRanOut = false; this.takesLong = false;
     this.go('starting'); // so that it cannot be started twice
     const patience = this.sayWhenItTakesLong();
-    try { await turnOff(this.safety); this.safety = []; await this.copyLogin(); await this.load(); } catch (e) { this.stop(words(e)); } finally { clearTimeout(patience); }
+    try { await turnOff(this.safety); this.safety = []; await this.copyLogin(); await this.readTab(); await this.load(); } catch (e) { this.stop(words(e)); } finally { clearTimeout(patience); }
   }
 
   private sayWhenItTakesLong() { return setTimeout(() => { this.takesLong = true; this.changedNow(); }, 8_000); }
@@ -153,7 +180,7 @@ export class Session {
   }
   reopen() {
     const without = [...new Set([...this.without, ...(this.suspect && this.suspect !== 'original' ? [this.suspect] : [])])];
-    void chrome.runtime.sendMessage({ reopen: String(new URLSearchParams({ url: this.options.address, tab: String(this.options.userTab ?? ''), one: '1', without: without.join(',') })) });
+    void chrome.runtime.sendMessage({ reopen: String(new URLSearchParams({ url: this.place.address, tab: String(this.options.userTab ?? ''), one: '1', without: without.join(',') })) });
   }
 
   // ---------------------------------------------------------------- what the user chose, remembered for each site
@@ -183,6 +210,7 @@ export class Session {
   private async load(): Promise<void> {
     // 2. Original loads like a normal refresh. It cannot be clicked yet.
     this.go('loading');
+    this.normal.clear(); this.newest = null; this.isElsewhere = false;
     this.suspect = this.options.oneByOne ? 'original' : null;
     // An app that is not running is noticed at once, because the browser then shows its own error page.
     const ready = this.next('original', 'ready', LONGEST_LOAD), quiet = this.next('original', 'quiet', LONGEST_LOAD + 10_000);
@@ -201,8 +229,100 @@ export class Session {
     // 5. Original can be clicked.
     this.send('original', { type: 'clickable' });
     this.allowUse();
-    // 6. Only now the simulated views, three at a time.
-    await this.simulate(SIMULATED);
+    // 6. Only now the clicks are repeated, and Original shows what the user's tab shows.
+    if (this.tab) { await this.findPlace(this.tab); this.tab = null; } else await this.walk(this.place.steps, [], true, 5_000);
+    // 7. Then the simulated views, three at a time.
+    if (this.phase !== 'stopped') await this.simulate(SIMULATED);
+  }
+
+  // ---------------------------------------------------------------- the same section as in the user's tab
+  /** What the tab shows, and the clicks that led there. */
+  private async readTab(): Promise<void> {
+    if (this.options.userTab === null) return;
+    const target = { tabId: this.options.userTab };
+    const ask = () => (globalThis as { pagestatesTab?: () => Tab }).pagestatesTab?.();
+    await chrome.scripting.executeScript({ target, files: ['trail.js'] }).catch(() => {}); // it may be older than the user's yes
+    const [read] = await chrome.scripting.executeScript({ target, func: ask }).catch(() => []);
+    const tab = read?.result as Tab | undefined, steps = readSteps(tab?.steps);
+    if (!tab || !steps || tab.address !== this.options.address.replace(/#$/, '')) return;
+    // After "Bring the other views here", the board stays there until the user goes somewhere else in the tab.
+    const key = JSON.stringify(steps);
+    if (key === this.tabKey) return;
+    this.tabKey = key; this.tab = { ...tab, steps };
+    this.place = { address: this.options.address, steps: [] };
+  }
+
+  /** Repeats these clicks in Original. Says how much it then shares with `lines`, or null if a button was not there. */
+  private async walk(steps: Step[], lines: readonly string[] = [], isLast = true, patience = 1_500): Promise<number | null> {
+    if (!steps.length) return null;
+    const view = this.views.get('original');
+    if (view) view.quiet = false;
+    const arrived = this.next('original', 'arrived', LONGEST_WALK), quiet = this.next('original', 'quiet', LONGEST_WALK);
+    this.send('original', { type: 'go', steps, patience });
+    const m = await arrived;
+    if (m?.type !== 'arrived' || m.missing !== null) return null;
+    const alike = shared(lines, m.seen.lines);
+    if (!isLast || alike >= CLOSE) return alike;
+    // Some sections load their code first.
+    await quiet;
+    return shared(lines, this.newest?.lines ?? []);
+  }
+  /**
+   * Finds the clicks that make Original show what the user's tab shows. Not every click led somewhere: some opened a menu
+   * and closed it again. So only what brings Original closer to the tab is repeated in the other views.
+   */
+  private async findPlace({ steps, lines }: Tab): Promise<void> {
+    if (!this.newest) await this.next('original', 'quiet', 3_000);
+    const start = shared(lines, this.newest?.lines ?? []);
+    let best = start;
+    if (steps.length && start < EQUAL) {
+      this.go('going');
+      // In most apps the menu is always there, and the last click is enough.
+      const last = steps.slice(-1), alike = await this.walk(last, lines);
+      if (alike !== null && alike > start + BETTER && (alike >= CLOSE || steps.length === 1)) { this.place.steps = last; best = alike; } else {
+        const pressed: Step[] = [];
+        let good = 0;
+        if (steps.length > 1) {
+          await this.loadOriginalAgain();
+          for (const step of steps) {
+            if (this.phase !== 'going') return;
+            const now = await this.walk([step], lines, step === steps.at(-1));
+            if (now === null) continue; // such as "Menu", which is only there in a narrow window
+            pressed.push(step);
+            if (now > best + BETTER) { best = now; good = pressed.length; }
+          }
+        }
+        this.place.steps = pressed.slice(0, good);
+        // It went too far, or nowhere.
+        if (good < pressed.length || !good) await this.loadOriginalAgain();
+      }
+    }
+    this.isElsewhere = lines.length > 0 && best < FAR;
+  }
+  private async loadOriginalAgain() {
+    const quiet = this.next('original', 'quiet', LONGEST_LOAD);
+    this.create('original');
+    await quiet;
+  }
+
+  /** The user went somewhere in this view, and the others can follow. */
+  canBring(state: State): boolean {
+    const view = this.views.get(state);
+    if (!this.canReload || !this.isProtected || !view?.ready || view.gone || !view.touched || !view.where || !view.home) return false;
+    return view.where.address !== view.home.address || JSON.stringify(view.where.steps) !== JSON.stringify(view.home.steps);
+  }
+  /** Loads the other views where this one is now. */
+  async bring(from: State): Promise<void> {
+    const view = this.views.get(from);
+    if (!view?.where || !this.canBring(from)) return;
+    this.place = { address: view.where.address, steps: view.where.steps };
+    this.isElsewhere = false; this.normal.clear();
+    view.touched = false; view.lost = null; view.home = view.where;
+    this.send(from, { type: 'here', steps: this.place.steps });
+    this.go('going');
+    // Original first: the others work with the answers that it gets there.
+    if (from !== 'original') await this.loadOriginalAgain();
+    if (this.phase === 'going') await this.simulate(SIMULATED.filter((s) => s !== from));
   }
 
   /** Loads simulated views, a few at a time. Loading them all at once is too much for many development servers. */
@@ -219,7 +339,7 @@ export class Session {
         while (this.frozen) await wait(500);
         if (!this.isProtected || !(await areOn(this.safety))) return this.stop('Saving could not be blocked, so PageStates stopped.');
         if (this.options.oneByOne) this.suspect = state;
-        const loaded = this.next(state, 'quiet', 6_000);
+        const loaded = this.next(state, 'quiet', 6_000 + this.place.steps.length * 2_000);
         this.create(state);
         await loaded;
       }
@@ -238,8 +358,8 @@ export class Session {
     frame.title = state;
     frame.inert = true;
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-    frame.src = this.options.address;
-    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, waited: null, errors: [], touched: false, tries: new Map(), readyAt: 0, loadingSince: performance.now(), pages: 0, answers: false, crashed: false, last: null };
+    frame.src = this.place.address;
+    const view: View = { state, frame, ready: false, quiet: false, gone: false, released: false, blocked: [], changed: new Map(), seen: null, waited: null, errors: [], touched: false, tries: new Map(), readyAt: 0, loadingSince: performance.now(), pages: 0, answers: false, crashed: false, at: START, where: null, home: null, lost: null, compared: [], last: null };
     // How often a page had said "ready" when the page before this one was there, and when the newest one loaded.
     let before = 0, atLoad = 0, loads = 0, isChecking = false;
     frame.addEventListener('load', async () => {
@@ -259,7 +379,7 @@ export class Session {
     });
     this.views.set(state, view);
     this.lastSeen.delete(state); this.warnings.delete(state);
-    this.place(view);
+    this.put(view);
     this.allowUse();
     return view;
   }
@@ -321,11 +441,18 @@ export class Session {
     const waited = facts.get('slow')?.waited, others: Looks = waited && looks.slow ? { ...looks, slow: { ...looks.slow, seen: waited } } : looks;
     for (const state of SIMULATED) {
       const view = this.views.get(state), isNow = !!view && !!looks[state] && !this.isReloading(view);
-      const judge = () => findWarnings(state, state === 'slow' ? looks : others, () => findTexts(this.answers, this.choices, state));
+      // Only views that show the same section say something about each other.
+      const at = facts.get(state)?.at ?? START, normal = this.normal.get(at);
+      const group = Object.fromEntries(Object.entries(state === 'slow' ? looks : others).filter(([s]) => s === 'original' || facts.get(s as State)!.at === at)) as Looks;
+      if (normal) group.original = { ...looks.original, seen: normal };
+      const judge = () => findWarnings(state, group, () => findTexts(this.answers, this.choices, state), !normal);
       let found = judge();
       // The page came back after a crash, for example because the code was repaired. Its old errors say nothing now.
       if (isNow && view.crashed && !found.some(isCrash)) { view.errors.length = 0; found = judge(); }
       if (isNow) { view.crashed = found.some(isCrash); view.last = null; }
+      // The user went somewhere else in this view. What was said about it before still holds.
+      if (view && normal) view.compared = found.filter((w) => COMPARED.includes(w.kind));
+      else if (view && !view.crashed) found = [...view.compared, ...found];
       if (found.length) this.warnings.set(state, found); else this.warnings.delete(state);
     }
   }
@@ -333,9 +460,15 @@ export class Session {
   private look(view: View, seen: Seen, isNewPage: boolean) {
     const isElsewhere = view.seen !== null && view.seen.path !== seen.path;
     if (isNewPage && !isElsewhere) view.touched = false; // loaded again, for example after a code change
-    if (view.touched && (view.state === 'original' || isElsewhere)) return;
+    if (view.touched && isElsewhere) return;
     if (view.released) return; // Slow has its data now, and is no longer slow
-    view.seen = seen;
+    const at = view.where?.at ?? START;
+    if (view.state === 'original') {
+      if (view.touched && at === view.at) return;
+      this.normal.set(at, seen);
+      if (view.touched) return; // only another view that goes to the same section is compared with this
+    }
+    view.seen = seen; view.at = at;
   }
 
   // ---------------------------------------------------------------- messages
@@ -350,14 +483,24 @@ export class Session {
     if (m.type === 'escape') { if (this.open === view.state) this.show(null); return; }
     if (m.type === 'ready') {
       this.timesReady.set(view, (this.timesReady.get(view) ?? 0) + 1);
-      if (view.quiet && !this.triesAgain(view)) view.last = { seen: view.seen, waited: view.waited, errors: view.errors, changed: new Map(view.changed), blocked: view.blocked, until: performance.now() + PATIENCE };
+      if (view.quiet && !this.triesAgain(view)) view.last = { seen: view.seen, waited: view.waited, errors: view.errors, changed: new Map(view.changed), blocked: view.blocked, at: view.at, until: performance.now() + PATIENCE };
       if (view.quiet) { view.loadingSince = performance.now(); view.pages = 0; }
       view.pages++;
-      view.ready = true; view.quiet = false; view.released = false; view.crashed = false; view.blocked = []; view.changed.clear(); view.waited = null; view.errors = []; view.tries.clear(); view.readyAt = performance.now();
-      if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: skippedIn(this.choices, view.state) });
+      view.ready = true; view.quiet = false; view.released = false; view.crashed = false; view.blocked = []; view.changed.clear(); view.waited = null; view.errors = []; view.tries.clear(); view.where = view.home = null; view.lost = null; view.compared = []; view.readyAt = performance.now();
+      if (view.state !== 'original' || this.isProtected) this.send(view.state, { type: 'recording', answers: this.answers, choices: this.choices.requests, skip: skippedIn(this.choices, view.state), steps: view.pages > MOST_PAGES ? [] : this.place.steps });
     }
-    else if (m.type === 'quiet') view.quiet = true;
-    else if (m.type === 'seen') { this.look(view, m.seen, !view.quiet); }
+    else if (m.type === 'quiet') { view.quiet = true; view.home ??= view.where; }
+    else if (m.type === 'seen' || m.type === 'arrived') {
+      if (view.state === 'original') this.newest = m.seen;
+      if (m.type === 'arrived') view.lost = m.missing;
+      this.look(view, m.seen, !view.quiet);
+    }
+    else if (m.type === 'where') {
+      if (new URL(m.where.address).origin !== this.site.origin) return;
+      // What went wrong on the way belongs to the section before.
+      if (!view.quiet && m.where.at !== (view.where?.at ?? START)) view.errors.forEach((e) => { e.before = true; });
+      view.where = m.where;
+    }
     else if (m.type === 'gave-up') { if (view.state === 'slow' && !view.released && !view.waited && !(view.touched && view.seen && view.seen.path !== m.seen.path)) view.waited = m.seen; }
     else if (m.type === 'error') view.errors.push(m.error);
     else if (m.type === 'touched') view.touched = true;
@@ -366,7 +509,7 @@ export class Session {
     else if (m.type === 'changed') { view.changed.set(m.request, m.fields); if (view.state === 'error') view.tries.set(m.request, [...(view.tries.get(m.request) ?? []), performance.now()]); }
     else if (m.type === 'recorded') this.keep(m.answer, view.state);
     for (const w of [...this.waiting]) if (w.state === view.state && w.type === m.type) { this.waiting.splice(this.waiting.indexOf(w), 1); w.done(m); }
-    if (['ready', 'quiet', 'seen', 'gave-up', 'error', 'changed', 'alive'].includes(m.type)) this.judge();
+    if (['ready', 'quiet', 'seen', 'arrived', 'gave-up', 'error', 'changed', 'alive'].includes(m.type)) this.judge();
     this.changedNow();
   }
   private keep(answer: Recorded, from: State) {
